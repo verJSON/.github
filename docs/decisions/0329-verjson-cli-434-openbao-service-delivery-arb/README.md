@@ -14,9 +14,9 @@ That value is a consistency anchor written by the publisher, not provenance (ADR
 This README restates the board's outcome and records no new decision (ADR 0271 Decision 1).
 
 - **Decision:** the board approved merging verjson-cli#434 at exactly `ed6ab154f4eee08042458cc7cc41c027c5642a27`, with `--match-head-commit` and never `--admin`. The design decision is verjson-cli ADR 0041, which amends verjson-cli ADR 0035.
-- **History:** round 1 at an earlier head was NOT APPROVED; its findings were fixed and verified in round 2 at a second head, which met the decision rule. Two documentation findings from round 2 were fixed, moving the head, so every member voted again in round 3, which approved this head. Every call was recorded on its first attempt.
+- **History:** round 1 at an earlier head was NOT APPROVED; its findings were fixed or classified kind (b) with owners, and verified in round 2 at a second head, which met the decision rule. Two documentation findings from round 2 were fixed, moving the head, so every member voted again in round 3, which approved this head. Every call was recorded on its first attempt.
 - **Constraints:** OpenBao holds no data until verjson-cli#429 and #430 land and cannot start until the #431 unsealer serves its key. Residual risks are recorded with owners in verjson-cli ADR 0041; their hardening and codex's final-round dissent are recorded on verjson-cli#427, which gates any release that ships the scripts.
-- **Follow-ups:** kind (b) items tracked in verjson-cli#427.
+- **Follow-ups:** kind (b) items tracked on verjson-cli#427 or the issue each item names (#430, #431).
 - **Dissent:** codex's round-3 dissent on LIFECYCLE, TESTS and M1 is retained for the owner.
 
 [arb-record]: ./arb-record.md
