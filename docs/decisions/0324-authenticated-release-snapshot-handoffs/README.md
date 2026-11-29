@@ -101,8 +101,12 @@ For the canonical GitHub workflow this branch is the repository's default.
 
 The issuer checks protected policy scope, the independently observed dispatch,
 and the local Git snapshot before signing. The authenticated commit timestamp
-and current policy lifetime determine the signed time window. Reobserving the
-same operation cannot extend that window. The issuer verifies the returned
+and current policy lifetime determine the signed time window. If recovery
+establishes the committed operation and the provider exposes only its
+authenticated start time, the issuer uses that earlier bound to shorten the
+window. The adapter persists that bound with the intent and includes it in
+every subsequent observation, including if the commit time becomes available.
+Reobserving the same operation cannot extend that window. The issuer verifies the returned
 signature with the current policy before releasing the envelope. The protected
 adapter still needs durable intent storage and provider-authenticated push evidence.
 
@@ -173,8 +177,9 @@ transaction marker. The marker binds the exact intent. The isolated writer
 had exclusive access to those operations, and the pre-push hook checked all
 three update tuples from the same Git negotiation. A fresh process recovered
 the operation after the Git client lost the provider status. GitHub's rule
-suite times describe individual rule evaluations. The hosted issuer still
-needs to consume that evidence and use a trusted time bound for the receipt.
+suite times describe individual rule evaluations. The recovered-operation
+interface accepts an authenticated lower bound when the provider commit time
+is unavailable.
 
 The SQLite manifest store qualifies the local authorization transaction. The
 database clock, authoritative policy generation, and claim owner and fence

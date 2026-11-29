@@ -93,7 +93,11 @@ class SnapshotPushIntent:
 
 @dataclass(frozen=True, kw_only=True)
 class SnapshotPushObservation:
-    """An authenticated observation of one committed, atomic provider update."""
+    """An authenticated observation of one committed, atomic provider update.
+
+    When using the original operation start as the freshness bound, persist it
+    with the intent and supply it on every subsequent observation.
+    """
 
     operation_id: str
     intent_sha256: str
@@ -108,7 +112,8 @@ class SnapshotPushObservation:
     tag_after: str
     branch_at_read: str | None
     tag_at_read: str | None
-    committed_at: int
+    committed_at: int | None
+    operation_started_at: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "snapshot_context", MappingProxyType(dict(self.snapshot_context)))
@@ -216,7 +221,15 @@ def issue_snapshot_handoff(
     if observed.branch_at_read != observed.branch_after or observed.tag_at_read != observed.tag_after:
         raise SnapshotIssuanceHeld("snapshot push readback differs from the recorded postimage")
 
-    issued, lifetime = observed.committed_at, policy.max_lifetime_seconds
+    # A provider-authenticated operation start can conservatively cap the
+    # receipt when recovery establishes the commit but its time is unavailable.
+    lifetime = policy.max_lifetime_seconds
+    started, committed = observed.operation_started_at, observed.committed_at
+    if committed is not None and (type(committed) is not int or type(now) is not int or not 0 < committed <= now):
+        raise SnapshotIssuanceHeld("snapshot push time window is invalid")
+    issued = committed if started is None else started
+    if started is not None and committed is not None and (type(started) is not int or started > committed):
+        raise SnapshotIssuanceHeld("snapshot push time window is invalid")
     if (any(type(value) is not int for value in (issued, now, lifetime))
             or not 0 < issued <= now < issued + lifetime <= 2**63 - 1):
         raise SnapshotIssuanceHeld("snapshot push time window is invalid")

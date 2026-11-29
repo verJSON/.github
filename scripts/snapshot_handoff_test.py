@@ -331,6 +331,27 @@ class SnapshotHandoffTest(unittest.TestCase):
         self.assertEqual(evidence.issued_at, observation.committed_at)
         self.assertEqual(evidence.expires_at, observation.committed_at + self.policy.max_lifetime_seconds)
 
+    def test_recovered_commit_uses_the_authenticated_earlier_operation_bound(self):
+        intent, observation = self.push_evidence()
+        observation = replace(observation, committed_at=None, operation_started_at=NOW - 20)
+
+        evidence = self.verify(self.issue(intent, observe_push=Mock(return_value=observation), sign=self.sign))
+
+        self.assertEqual(evidence.issued_at, NOW - 20)
+        self.assertEqual(evidence.expires_at, NOW - 20 + self.policy.max_lifetime_seconds)
+        with_commit_time = replace(observation, committed_at=NOW - 10)
+        retry = self.verify(self.issue(intent, observe_push=Mock(return_value=with_commit_time), sign=self.sign))
+        self.assertEqual(retry.expires_at, evidence.expires_at)
+
+    def test_recovered_commit_without_a_trusted_time_bound_does_not_sign(self):
+        intent, observation = self.push_evidence()
+        sign = Mock()
+
+        with self.assertRaisesRegex(ReceiptError, "snapshot push time window is invalid"):
+            self.issue(intent, observe_push=Mock(return_value=replace(observation, committed_at=None)), sign=sign)
+
+        sign.assert_not_called()
+
     def test_issuer_refuses_matching_refs_without_an_authenticated_push_observation(self):
         intent, _ = self.push_evidence()
         observe_push = Mock(return_value=None)
