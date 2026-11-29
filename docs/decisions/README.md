@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0330](0330-verjson-cli-435-transit-unsealer-delivery-arb/README.md) | 2026-11-29 | Delivery ARB archive for verjson-cli#435 transit unsealer bundle |
 | [0329](0329-verjson-cli-434-openbao-service-delivery-arb/README.md) | 2026-11-28 | Delivery ARB archive for verjson-cli#434 optional OpenBao service in the secrets-host stack |
 | [0328](0328-verjson-cli-428-secrets-script-fixes-delivery-arb/README.md) | 2026-11-27 | Delivery ARB archive for verjson-cli#428 secrets-host script pre-release fixes |
 | [0327](0327-verjson-cli-426-secrets-host-scripts-delivery-arb/README.md) | 2026-11-27 | Delivery ARB archive for verjson-cli#426 secrets-host change scripts |
