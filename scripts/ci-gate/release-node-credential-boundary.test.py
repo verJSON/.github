@@ -222,8 +222,28 @@ def validate_generated_workflow(workflow):
         == {"NODE_AUTH_TOKEN": "", "npm_config_cache": SHARED_NPM_CACHE},
         "dependency tree is not installed from the acquisition cache without credentials",
     )
+    snapshot = jobs.get("snapshot") or {}
+    snapshot_inputs = snapshot.get("with") or {}
+    policy_step = None
+    if snapshot_inputs.get("require_snapshot_release_policy") is True:
+        pin = snapshot_inputs.get("contract_ref", "")
+        policy_step = find_step(steps, "Require ordinary snapshot release policy")
+        require(
+            isinstance(pin, str) and re.fullmatch(r"[a-f0-9]{40}", pin)
+            and snapshot.get("uses") == f"verJSON/.github/.github/workflows/changelog-release.yml@{pin}"
+            and policy_step == {
+                "name": "Require ordinary snapshot release policy",
+                "if": "github.repository_owner_id == '279365001'",
+                "uses": f"verJSON/.github/.github/actions/snapshot-release-policy@{pin}",
+                "with": {"read-token": "${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}"},
+            }
+            and steps.index(policy_step) < steps.index(checkouts[0]),
+            "snapshot policy credential is not confined to the pinned pre-checkout action",
+        )
     for step in steps:
         if step is install:
+            continue
+        if step is policy_step:
             continue
         if step is state:
             serialized = json.dumps(step).replace(GITHUB_TOKEN_EXPRESSION, "")
@@ -359,6 +379,24 @@ class ReleaseNodeCredentialBoundaryTests(unittest.TestCase):
         for mode, workflow in self.workflows.items():
             with self.subTest(mode=mode):
                 validate_generated_workflow(workflow)
+
+    def test_snapshot_policy_action_cannot_receive_additional_credentials(self):
+        mutated = deepcopy(self.workflows["release-snapshot"])
+        steps = mutated["jobs"]["verify"]["steps"]
+        policy = find_step(steps, "Require ordinary snapshot release policy")
+        policy["env"] = {"OTHER_TOKEN": "${{ secrets.NODE_AUTH_TOKEN }}"}
+        with self.assertRaisesRegex(ValueError, "snapshot policy credential is not confined"):
+            validate_generated_workflow(mutated)
+
+    def test_snapshot_policy_credential_cannot_follow_consumer_checkout(self):
+        mutated = deepcopy(self.workflows["release-snapshot"])
+        steps = mutated["jobs"]["verify"]["steps"]
+        policy = find_step(steps, "Require ordinary snapshot release policy")
+        steps.remove(policy)
+        checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
+        steps.insert(steps.index(checkout) + 1, policy)
+        with self.assertRaisesRegex(ValueError, "snapshot policy credential is not confined"):
+            validate_generated_workflow(mutated)
 
     def test_emitted_install_command_blocks_workspace_npmrc_before_npm(self):
         install = find_step(
