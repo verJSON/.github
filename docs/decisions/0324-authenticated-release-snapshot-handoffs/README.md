@@ -188,6 +188,13 @@ readback of that effect. GitHub ref and release writes require their own
 effect-time authorization. The store needs exclusive access, authenticated
 policy and worker identities, and clock and restore controls before deployment.
 
+For isolated host qualification, the Unix-socket publisher loads a protected
+route, the issuer's verification key and Git evidence. Worker credentials map
+to claim owners. A separate operator credential controls policy generation
+and pending claim transfer. The SQLite database is the destination for this
+manifest. A recovered result identifies the existing publication and grants
+no authority to write to a registry or create a GitHub Release.
+
 [review]: https://github.com/verJSON/.github/issues/1954#issuecomment-7120662635
 [restart]: https://github.com/verJSON/.github/issues/1954#issuecomment-7134496147
 [concurrency]: https://github.com/verJSON/.github/issues/1954#issuecomment-7137729220
