@@ -14,7 +14,8 @@ class SnapshotReleasePolicyTest(unittest.TestCase):
         self.schema_path = f"orgs/verJSON/properties/schema/{PROPERTY}"
         self.repo_path = "repositories/123"
         self.schema = {
-            "property_name": PROPERTY, "value_type": "single_select", "values_editable_by": "org_actors",
+            "property_name": PROPERTY, "source_type": "organization",
+            "value_type": "single_select", "values_editable_by": "org_actors",
             "required": False, "default_value": None, "allowed_values": ["ordinary", "authenticated-handoff"],
         }
         self.repository = {
@@ -36,6 +37,15 @@ class SnapshotReleasePolicyTest(unittest.TestCase):
     def test_missing_property_is_held(self):
         del self.repository["custom_properties"][PROPERTY]
         with self.assertRaisesRegex(ReleasePolicyHeld, "no explicit"):
+            self.resolve()
+
+    def test_github_may_omit_the_unset_optional_default(self):
+        del self.schema["default_value"]
+        self.assertIs(self.resolve(), SnapshotReleaseMode.AUTHENTICATED_HANDOFF)
+
+    def test_enterprise_property_cannot_supply_the_organization_policy(self):
+        self.schema["source_type"] = "enterprise"
+        with self.assertRaisesRegex(ReleasePolicyHeld, "explicit organization control"):
             self.resolve()
 
     def test_inherited_ordinary_default_is_held(self):

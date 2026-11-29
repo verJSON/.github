@@ -49,9 +49,10 @@ def resolve_release_policy(repository_id: int, *, api_get: Callable[[str], bytes
     schema = fetch(schema_path)
     allowed = schema.get("allowed_values")
     if (
-        schema.get("property_name") != PROPERTY or schema.get("value_type") != "single_select"
+        schema.get("property_name") != PROPERTY or schema.get("source_type") != "organization"
+        or schema.get("value_type") != "single_select"
         or schema.get("values_editable_by") != "org_actors" or schema.get("required") is not False
-        or "default_value" not in schema or schema["default_value"] is not None
+        or schema.get("default_value") is not None
         or not isinstance(allowed, list) or not all(isinstance(value, str) for value in allowed)
         or sorted(allowed) != sorted(mode.value for mode in SnapshotReleaseMode)
     ):
