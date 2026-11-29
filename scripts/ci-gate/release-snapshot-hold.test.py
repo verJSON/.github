@@ -16,6 +16,21 @@ def generate(mode, *options):
 
 
 class SnapshotCompletionHold(unittest.TestCase):
+    def test_protected_policy_is_pinned_before_checkout_and_release_writes(self):
+        workflow = generate('release-snapshot')
+        verify = workflow.split('\n  verify:\n', 1)[1].split('\n  snapshot:\n', 1)[0]
+        snapshot = workflow.split('\n  snapshot:\n', 1)[1].split('\n  publish:\n', 1)[0]
+        publish = workflow.split('\n  publish:\n', 1)[1]
+        marker = '- name: Require ordinary snapshot release policy'
+        pin = f'verJSON/.github/.github/actions/snapshot-release-policy@{PIN}'
+        for job in (verify, publish):
+            first_check = job.index(marker)
+            self.assertLess(first_check, job.index('uses: actions/checkout@'))
+            self.assertIn(f'uses: {pin}', job)
+        self.assertIn('require_snapshot_release_policy: true', snapshot)
+        self.assertEqual(publish.count(marker), 2)
+        self.assertLess(publish.rindex(marker), publish.index(' - name: Publish the snapshot release notes'))
+
     def test_selected_policy_fails_before_any_checkout_and_publish(self):
         workflow = generate('release-snapshot', FLAG)
         verify = workflow.split('\n  verify:\n', 1)[1].split('\n  snapshot:\n', 1)[0]

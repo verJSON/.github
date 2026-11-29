@@ -1,0 +1,15 @@
+name: Snapshot release policy
+description: Require explicit ordinary release classification for the dispatch repository
+inputs:
+  read-token:
+    description: Protected GitHub credential with organization property and repository metadata read access
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Resolve protected snapshot release policy
+      shell: bash
+      env:
+        RELEASE_POLICY_READ_TOKEN: ${{ inputs.read-token }}
+        POLICY_ACTION_PATH: ${{ github.action_path }}
+      run: python3 -I "$POLICY_ACTION_PATH/../../../scripts/snapshot_release_policy.py" --require-ordinary

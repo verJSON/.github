@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import pathlib
 import sys
 
@@ -35,6 +36,7 @@ def validate(document: dict, raw: str) -> list[str]:
         (step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@")),
         {},
     )
+    policy = next((step for step in steps if step.get("name") == "Require ordinary policy before snapshot authorization"), {})
 
     if document.get("permissions") != {"actions": "read", "contents": "read"}:
         problems.append("workflow GITHUB_TOKEN is not contents-read-only")
@@ -42,6 +44,21 @@ def validate(document: dict, raw: str) -> list[str]:
         problems.append("release-job GITHUB_TOKEN is not contents-read-only")
     if not (inputs.get("release_app_client_id") or {}).get("required"):
         problems.append("release_app_client_id is not required")
+    if (
+        not policy or not mint or steps.index(policy) >= steps.index(mint)
+        or policy.get("if") != "inputs.require_snapshot_release_policy && github.repository_owner_id == '279365001'"
+        or "continue-on-error" in policy
+        or policy.get("env", {}).get("RELEASE_POLICY_READ_TOKEN") != "${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}"
+        or 'rev-list --first-parent FETCH_HEAD | grep -Fx -- "$CONTRACT_REF"' not in policy.get("run", "")
+        or "sha256sum --check --status" not in policy.get("run", "")
+        or 'python3 -I "$policy_dir/snapshot_release_policy.py" --require-ordinary' not in policy.get("run", "")
+    ):
+        problems.append("protected snapshot policy must precede release-token minting")
+    policy_script = policy.get("run", "")
+    for name in ("snapshot_release_policy.py", "snapshot_receipt_inspect.py"):
+        digest = hashlib.sha256((ROOT / "scripts" / name).read_bytes()).hexdigest()
+        if f"{digest}  {name}" not in policy_script.splitlines():
+            problems.append(f"protected snapshot policy must pin the exact {name} bytes")
     if secrets or not (inputs.get("release_environment") or {}).get("required"):
         problems.append("release must require an environment instead of forwarded App keys")
     if mint.get("uses") != TOKEN_ACTION:
@@ -90,6 +107,15 @@ def main() -> int:
     )
 
     mutations = []
+    mutant = copy.deepcopy(document)
+    mutable_steps = mutant["jobs"]["release"]["steps"]
+    policy_index = next(i for i, step in enumerate(steps) if step.get("name") == "Require ordinary policy before snapshot authorization")
+    mutable_steps.insert(mint_index, mutable_steps.pop(policy_index))
+    mutations.append(("snapshot policy checked after the release token", mutant, raw))
+    mutant = copy.deepcopy(document)
+    policy_run = mutant["jobs"]["release"]["steps"][policy_index]
+    policy_run["run"] = policy_run["run"].replace("rev-list --first-parent", "rev-list")
+    mutations.append(("snapshot policy executes a side-branch contract", mutant, raw))
 
     mutant = copy.deepcopy(document)
     mutant["permissions"]["contents"] = "write"

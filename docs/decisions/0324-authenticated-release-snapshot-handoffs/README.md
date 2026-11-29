@@ -132,6 +132,14 @@ release authority to re-evaluate policy before granting write access.
 Existing generated callers continue to carry the interim hold. The custom
 property requires provisioning and explicit consumer assignment.
 
+Generated snapshot-only callers pin the policy action ahead of checkout and
+repeat the check before GitHub Release writes. The reusable snapshot workflow
+checks policy before minting the release App token when invoked by that
+generated caller. This integration applies to the verJSON organization. It
+requires a provisioned `SNAPSHOT_RELEASE_POLICY_READ_TOKEN` on the qualified
+route. Existing immutable caller pins and the repository-wide publication
+credential boundary need separate rollout.
+
 ## Transaction order and recovery
 
 1. The pinned producer resolves current policy and authenticates the explicit

@@ -798,7 +798,7 @@ release_snapshot_job() {
   # cannot fail the generator, and a caller rendered from a failed one is
   # truncated in silence.
   local snapshot_with
-  snapshot_with="$(release_snapshot_with "$ref")" || return
+  snapshot_with="$(release_snapshot_with "$ref" "${2:-false}")" || return
   cat <<EOF
   snapshot:
     # The irreversible act, and the only job that may not run first.
@@ -1110,8 +1110,19 @@ downstream_completion_hold_step() {
 EOF
 }
 
+snapshot_release_policy_step() {
+  cat <<EOF
+      - name: Require ordinary snapshot release policy
+        if: github.repository_owner_id == '279365001'
+        uses: verJSON/.github/.github/actions/snapshot-release-policy@${1}
+        with:
+          read-token: \${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}
+EOF
+}
+
 release_snapshot_publish_job() {
-  local downstream_hold=""
+  local downstream_hold="" policy_step
+  policy_step="$(snapshot_release_policy_step "$1")" || return
   if [ "$require_downstream_completion" = true ]; then
     downstream_hold="$(downstream_completion_hold_step)"
   fi
@@ -1126,7 +1137,8 @@ release_snapshot_publish_job() {
       contents: write
     steps:
 ${downstream_hold:+${downstream_hold}
-}      - uses: ${release_checkout}
+}${policy_step}
+      - uses: ${release_checkout}
         with:
           ref: \${{ needs.verify.outputs.version }}
           fetch-depth: 0
@@ -1137,6 +1149,7 @@ ${downstream_hold:+${downstream_hold}
         run: |
           test "\$(git describe --tags --exact-match HEAD)" = "\$VERSION"
           test -f "CHANGELOG/\$VERSION.md"
+${policy_step}
       - name: Publish the snapshot release notes
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
@@ -1182,10 +1195,15 @@ EOF
 # release-app environment (#784, ADR 0099).
 release_snapshot_with() {
   local ref="$1"
+  local policy_input=""
+  if [ "${2:-false}" = true ]; then
+    policy_input="      require_snapshot_release_policy: true"
+  fi
   cat <<EOF
     with:
       contract_ref: ${ref}
-      version: \${{ needs.verify.outputs.version }}
+${policy_input:+${policy_input}
+}      version: \${{ needs.verify.outputs.version }}
       fragments: \${{ inputs.fragments }}
       component: \${{ inputs.component }}
       prefix: \${{ inputs.prefix }}
@@ -2590,14 +2608,15 @@ emit_release_snapshot() {
   # Computed before the here-document: a command substitution inside one
   # cannot fail the generator, and a caller rendered from a failed one is
   # truncated in silence.
-  local verify_dependency_steps snapshot_job downstream_hold=""
+  local verify_dependency_steps snapshot_job policy_step downstream_hold=""
   if [ "$require_downstream_completion" = true ]; then
     downstream_hold="$(downstream_completion_hold_step)"
   fi
   verify_dependency_steps="$(emit_verify_dependency_steps "steps.release-version.outputs.selected == 'true' && hashFiles('package.json') != ''")" || return
-  snapshot_job="$(release_snapshot_job "$ref")" || return
+  snapshot_job="$(release_snapshot_job "$ref" true)" || return
+  policy_step="$(snapshot_release_policy_step "$ref")" || return
   local publish_job
-  publish_job="$(release_snapshot_publish_job)" || return
+  publish_job="$(release_snapshot_publish_job "$ref")" || return
   local release_workflow_permissions release_verify_permissions release_ci_assert_step
   release_workflow_permissions="$(release_ci_permission_lines)"
   release_verify_permissions="$(release_ci_verify_permission_lines)"
@@ -2712,7 +2731,7 @@ ${release_verify_permissions}
       - name: Prepare job-scoped changelog tool cache
         run: echo "VERJSON_CHANGELOG_TOOL_CACHE=\$RUNNER_TEMP/verjson-changelog-tools" >> "\$GITHUB_ENV"
 ${downstream_hold:+${downstream_hold}
-}
+}${policy_step}
       # changelog-release.yml carries this guard too, but there it fires inside
       # \`snapshot\` — after \`verify\` has already spent a full suite run on a ref
       # whose tree will never be tagged. It is asserted here first because
@@ -3273,14 +3292,15 @@ emit_contract_test() {
   # Computed before the here-document: a command substitution inside one
   # cannot fail the generator, and a caller rendered from a failed one is
   # truncated in silence.
-  local carried_snapshot_job carried_build_job carried_private_build_job
+  local carried_snapshot_job carried_policy_snapshot_job carried_build_job carried_private_build_job
   carried_snapshot_job="$(release_snapshot_job "$ref" | sed 's/^/|/')" || return
+  carried_policy_snapshot_job="$(release_snapshot_job "$ref" true | sed 's/^/|/')" || return
   carried_build_job="$(release_artifact_build_job_for false '@@BUILD_MATRIX@@' | sed 's/^/|/')" || return
   carried_private_build_job="$(release_artifact_build_job_for true '@@BUILD_MATRIX@@' | sed 's/^/|/')" || return
   local carried_node_publish_job carried_artifact_publish_job carried_snapshot_publish_job
   carried_node_publish_job="$(release_node_publish_job "$ref" "$release_node_version" "$release_scope" '@@PACKAGE_DIRS@@' "$release_assets_json" | sed 's/^/|/')" || return
   carried_artifact_publish_job="$(release_artifact_publish_job | sed 's/^/|/')" || return
-  carried_snapshot_publish_job="$(release_snapshot_publish_job | sed 's/^/|/')" || return
+  carried_snapshot_publish_job="$(release_snapshot_publish_job "$ref" | sed 's/^/|/')" || return
   local carried_pr_gate
   carried_pr_gate="$(emit_pr_gate_document "pr-gate ${ref}@@PR_GATE_RUNNER_OPTION@@" '@@PR_GATE_RUNS_ON@@' | sed 's/^/|/')" || return
   local generation_command
@@ -3336,6 +3356,10 @@ EXPECTED_RELEASE_CACHE_RESTORE='${release_cache_restore}'
 EXPECTED_RELEASE_SNAPSHOT_JOB="\$(cat <<'SNAPSHOT_JOB'
 ${carried_snapshot_job}
 SNAPSHOT_JOB
+)"
+EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB="\$(cat <<'POLICY_SNAPSHOT_JOB'
+${carried_policy_snapshot_job}
+POLICY_SNAPSHOT_JOB
 )"
 EXPECTED_RELEASE_BUILD_JOB="\$(cat <<'BUILD_JOB'
 ${carried_build_job}
@@ -5722,6 +5746,10 @@ else:
             continue
         if is_package_acquisition:
             continue
+        if (release_mode == "release-snapshot"
+                and line.strip() == 'read-token: ${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}'
+                and "- name: Require ordinary snapshot release policy" in step_names):
+            continue
         if (
             re.match(r"^\s*(?:GITHUB_TOKEN|GH_TOKEN)\s*:", line)
             or index in credential_context_lines
@@ -5771,7 +5799,10 @@ def expected_job(variable):
     return [line[1:] for line in carried]
 
 
-EXPECTED_SNAPSHOT_JOB = expected_job("EXPECTED_RELEASE_SNAPSHOT_JOB")
+EXPECTED_SNAPSHOT_JOB = expected_job(
+    "EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB" if release_mode == "release-snapshot"
+    else "EXPECTED_RELEASE_SNAPSHOT_JOB"
+)
 EXPECTED_BUILD_JOB = expected_job("EXPECTED_RELEASE_BUILD_JOB")
 EXPECTED_PRIVATE_BUILD_JOB = expected_job("EXPECTED_RELEASE_PRIVATE_BUILD_JOB")
 BUILD_RUNNER = re.compile(
@@ -6168,6 +6199,22 @@ if completion_required:
         problems.append("downstream completion hold differs from generated policy")
 elif completion_step is not None:
     problems.append("unexpected downstream completion hold")
+policy_name = "Require ordinary snapshot release policy"
+policy_step = named_step(policy_name, "verify")
+if release_mode == "release-snapshot":
+    policy_pin = "verJSON/.github/.github/actions/snapshot-release-policy@" + os.environ["CONTRACT_REF"]
+    expected_verification_step_identities.insert(2 if completion_required else 1, (policy_name, policy_pin))
+    expected_policy = [
+        "- name: " + policy_name,
+        "if: github.repository_owner_id == '279365001'",
+        "uses: " + policy_pin,
+        "with:",
+        'read-token: ${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}',
+    ]
+    if not policy_step or [line.strip() for line in policy_step if line.strip()] != expected_policy:
+        problems.append("snapshot release policy preflight differs from the generated step")
+elif policy_step is not None:
+    problems.append("unexpected snapshot release policy preflight")
 if has_ci_assert:
     expected_verification_step_identities.append(
         ("Assert required CI on the release head", "")
@@ -7090,7 +7137,7 @@ private_guard_step="$(awk '
     ! grep -qE 'gh release upload|actions/(download|upload)-artifact' <<<"$publish_job" \
       || fail "$release_workflow publish job attaches release artifacts; release-snapshot attaches none, so regenerate it as release-artifact (#1206)"
     # The one job holding contents: write in this mode. It runs no adopter-owned
-    # hook, so nothing here needs a secret beyond the job's own GITHUB_TOKEN.
+    # hook. Apart from the exact pinned policy reader, it uses only GITHUB_TOKEN.
     publish_permissions="$(awk '
       /^    permissions:[[:space:]]*$/ { in_permissions = 1; next }
       in_permissions && /^    [^[:space:]]/ { exit }
@@ -7100,7 +7147,7 @@ private_guard_step="$(awk '
     [ "$(grep -c . <<<"$publish_permissions_effective")" -eq 1 ] \
       && grep -qE '^[[:space:]]+contents:[[:space:]]+write[[:space:]]*$' <<<"$publish_permissions_effective" \
       || fail "$release_workflow publish job grants more than contents-write; a snapshot-only release publishes nothing else (#1206)"
-    [ "$(sed 's/#.*//' <<<"$publish_job" | grep -Ec 'secrets\b')" -eq 1 ] \
+    [ "$(sed 's/#.*//' <<<"$publish_job" | grep -Fv '          read-token: ${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}' | grep -Ec 'secrets\b')" -eq 1 ] \
       && grep -qF 'GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}' <<<"$publish_job" \
       || fail "$release_workflow publish job references a secret other than the job's own GITHUB_TOKEN; a snapshot-only release needs no publication credential (#1206)"
   else
@@ -7483,6 +7530,7 @@ PY
     EXPECTED_RELEASE_NODE_VERSION="$EXPECTED_RELEASE_NODE_VERSION" \
     EXPECTED_RELEASE_CACHE_SAVE="$EXPECTED_RELEASE_CACHE_SAVE" \
     EXPECTED_RELEASE_SNAPSHOT_JOB="$EXPECTED_RELEASE_SNAPSHOT_JOB" \
+    EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB="$EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB" \
     EXPECTED_RELEASE_BUILD_JOB="$EXPECTED_RELEASE_BUILD_JOB" \
     EXPECTED_RELEASE_PRIVATE_BUILD_JOB="$EXPECTED_RELEASE_PRIVATE_BUILD_JOB" \
     EXPECTED_RELEASE_NODE_PUBLISH_JOB="$EXPECTED_RELEASE_NODE_PUBLISH_JOB" \
