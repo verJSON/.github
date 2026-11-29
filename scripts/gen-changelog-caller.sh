@@ -6204,14 +6204,15 @@ policy_step = named_step(policy_name, "verify")
 if release_mode == "release-snapshot":
     policy_pin = "verJSON/.github/.github/actions/snapshot-release-policy@" + os.environ["CONTRACT_REF"]
     expected_verification_step_identities.insert(2 if completion_required else 1, (policy_name, policy_pin))
-    expected_policy = [
-        "- name: " + policy_name,
-        "if: github.repository_owner_id == '279365001'",
-        "uses: " + policy_pin,
-        "with:",
-        'read-token: ${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}',
-    ]
-    if not policy_step or [line.strip() for line in policy_step if line.strip()] != expected_policy:
+    expected_policy_fields = {
+        "name": policy_name,
+        "if": "github.repository_owner_id == '279365001'",
+        "uses": policy_pin,
+        "with": "",
+    }
+    if (step_mapping_entries(policy_step) != expected_policy_fields
+            or step_mapping_values(policy_step, "with")
+            != {"read-token": '${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}'}):
         problems.append("snapshot release policy preflight differs from the generated step")
 elif policy_step is not None:
     problems.append("unexpected snapshot release policy preflight")
@@ -6268,6 +6269,9 @@ for step in verification_job_steps:
         break
     if completion_required and step_name == "Hold until downstream completion is authenticated":
         # Its exact body and position are validated above; the legacy digest covers the other steps.
+        continue
+    if release_mode == "release-snapshot" and step_name == policy_name:
+        # The exact action, condition, credential and position are pinned above.
         continue
     if step_name == "Validate required OS-scoped build lanes":
         # The generated contract pins this step to the dispatch options and

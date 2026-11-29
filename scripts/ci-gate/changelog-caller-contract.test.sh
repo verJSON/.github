@@ -2282,7 +2282,9 @@ name: Invalid UTF-8
 jobs: {}
 EOF
 )"
-printf '\377' >>"$invalid_utf8_caller/.github/workflows/invalid-utf8.yaml"
+if changelog_caller_case_would_run 0; then
+  printf '\377' >>"$invalid_utf8_caller/.github/workflows/invalid-utf8.yaml"
+fi
 assert_scanner_error "$invalid_utf8_caller"
 
 symlinked_workflow_caller="$(make_renovate_fixture symlinked-workflow <<EOF
@@ -2290,13 +2292,15 @@ name: Symlinked workflow
 jobs: {}
 EOF
 )"
-symlink_target="$tmproot/symlink-target.yml"
-printf '%s\n' 'name: Symlink target' 'jobs: {}' >"$symlink_target"
-rm "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
-ln -s "$symlink_target" "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
-cat >"$symlinked_workflow_caller/pathlib.py" <<'PY'
+if changelog_caller_case_would_run 0; then
+  symlink_target="$tmproot/symlink-target.yml"
+  printf '%s\n' 'name: Symlink target' 'jobs: {}' >"$symlink_target"
+  rm "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
+  ln -s "$symlink_target" "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
+  cat >"$symlinked_workflow_caller/pathlib.py" <<'PY'
 raise SystemExit(0)
 PY
+fi
 assert_symlink_scanner "$symlinked_workflow_caller"
 
 oversized_workflow_caller="$(make_renovate_fixture oversized-workflow <<EOF
@@ -2304,11 +2308,13 @@ name: Oversized workflow
 jobs: {}
 EOF
 )"
-python3 - "$oversized_workflow_caller/.github/workflows/oversized.yaml" <<'PY'
+if changelog_caller_case_would_run 0; then
+  python3 - "$oversized_workflow_caller/.github/workflows/oversized.yaml" <<'PY'
 from pathlib import Path
 import sys
 Path(sys.argv[1]).write_bytes(b"#" + b" " * (2 * 1024 * 1024))
 PY
+fi
 assert_scanner_error "$oversized_workflow_caller"
 workflow_count_caller="$(make_renovate_fixture workflow-count-limit <<EOF
 name: Workflow count limit
@@ -7591,7 +7597,7 @@ schedule_adopter_script "$snapshot_adopter" "$(cat <<'SCHED_SCRIPT'
 if [ "$status" -eq 0 ]; then
   pass "emitted suite accepts a generated release-snapshot caller"
 else
-  fail "emitted suite rejects a generated release-snapshot caller: $(tail -2 "$ADOPTER_LOG")"
+  fail "emitted suite rejects a generated release-snapshot caller: $(grep -m 1 '^FAIL' "$ADOPTER_LOG" || tail -2 "$ADOPTER_LOG")"
 fi
 # The check runs only inside the emitted suite's release-shape check; the
 # release-snapshot rejection cases below exercise its refusals, and this shows
