@@ -118,7 +118,7 @@ jobs:
           GIT_NO_REPLACE_OBJECTS: '1'
           GIT_TERMINAL_PROMPT: '0'
         run: |
-          [[ "$CONTRACT_REF" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CONTRACT_REF" =~ ^[0123456789abcdef]{40}$ ]]
           policy_dir="$(mktemp -d "$RUNNER_TEMP/snapshot-policy.XXXXXX")"
           trap 'rm -rf -- "$policy_dir"' EXIT
           (
