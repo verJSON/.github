@@ -110,6 +110,28 @@ Reobserving the same operation cannot extend that window. The issuer verifies th
 signature with the current policy before releasing the envelope. The protected
 adapter still needs durable intent storage and provider-authenticated push evidence.
 
+## GitHub repository classification
+
+The GitHub policy adapter uses the organization-managed
+`verjson-snapshot-release` custom property keyed by the dispatch repository
+ID. The schema permits only `ordinary` and `authenticated-handoff`, requires
+no inherited default, and restricts writes to organization actors from
+creation. If that custody changes, suspend use of the property until the
+organization restores the schema and independently reassigns the values.
+The adapter verifies the owning organization ID and holds when the schema,
+repository, or value is unavailable. Its reads establish point-in-time
+classification for admission.
+
+Run the pinned policy adapter in Python isolated mode with the protected
+executor's repository metadata and organization Custom properties read
+credential, before the caller obtains a historical snapshot or launches
+adopter code.
+Until completion is wired, `--require-ordinary` holds the managed route
+before checkout. Both fresh and existing-tag paths need the protected
+release authority to re-evaluate policy before granting write access.
+Existing generated callers continue to carry the interim hold. The custom
+property requires provisioning and explicit consumer assignment.
+
 ## Transaction order and recovery
 
 1. The pinned producer resolves current policy and authenticates the explicit
