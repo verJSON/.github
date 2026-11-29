@@ -137,13 +137,23 @@ repeat the check before GitHub Release writes. The reusable snapshot workflow
 checks policy before minting the release App token when invoked by that
 generated caller. This integration applies to the verJSON organization. It
 requires a runtime GitHub App installation token with organization Custom
-properties read and repository Metadata read. Keep the App key in Infisical.
-A dedicated job authenticates to Infisical over GitHub OIDC under its exact
-workflow identity, then mints the short-lived installation token. Provision
-the App for the demo repository during qualification. The staged GitHub
-secret references need replacement before hosted adoption. Existing
-immutable caller pins and publication credential custody need separate
-rollout.
+properties read and repository Metadata read. Keep the App key in Infisical
+under the custody of a protected signer. The signer verifies the requesting
+job's GitHub OIDC assertion against protected workflow, repository, and run
+identity before minting a short-lived installation token restricted to the
+approved repository and permission set. Its response carries the installation
+token and its expiration. The policy reader can authenticate the organization
+schema and the approved repository's policy with this grant.
+
+The temporary demo broker exercised this boundary with the existing Release
+App and a separate Unix signer. The protected workflow held the ordinary
+release path for the configured policy and revoked the token. The signer
+received HTTP 401 on a fresh API read with that token. The immutable demo and
+temporary broker establish the feasibility of the scoped read. Durable
+signer deployment, replacement of the staged GitHub policy secret references,
+existing immutable caller pins, and publication credential custody still
+require rollout.
+[Hosted demo evidence](https://github.com/verJSON/.github/issues/1954#issuecomment-7261995918)
 
 ## Sonatype Nexus publication
 
