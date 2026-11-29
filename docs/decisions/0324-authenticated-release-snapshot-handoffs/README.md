@@ -136,9 +136,24 @@ Generated snapshot-only callers pin the policy action ahead of checkout and
 repeat the check before GitHub Release writes. The reusable snapshot workflow
 checks policy before minting the release App token when invoked by that
 generated caller. This integration applies to the verJSON organization. It
-requires a provisioned `SNAPSHOT_RELEASE_POLICY_READ_TOKEN` on the qualified
-route. Existing immutable caller pins and the repository-wide publication
-credential boundary need separate rollout.
+requires a runtime GitHub App installation token with organization Custom
+properties read and repository Metadata read. Keep the App key in Infisical.
+A dedicated job authenticates to Infisical over GitHub OIDC under its exact
+workflow identity, then mints the short-lived installation token. Provision
+the App for the demo repository during qualification. The staged GitHub
+secret references need replacement before hosted adoption. Existing
+immutable caller pins and publication credential custody need separate
+rollout.
+
+## Sonatype Nexus publication
+
+Sonatype Nexus is the registry for the adopter rollout. Protected policy
+binds the receipt to the Nexus authority and repository, and the publisher
+verifies the resulting OCI digest at that destination before recording
+completion. The demo's SQLite manifest verifies the handoff and publication
+transaction in isolation. Nexus qualification needs an explicitly approved
+nonproduction Nexus target and the scoped publisher path tracked in
+[verjson-ci#30](https://github.com/verJSON/verjson-ci/issues/30).
 
 ## Transaction order and recovery
 
