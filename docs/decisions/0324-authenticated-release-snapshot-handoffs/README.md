@@ -167,6 +167,23 @@ reconciliation mechanism, and a separately authorized nonproduction receipt
 for dispatch delivery, ref stability at the effect, duplicate suppression, and
 recovery of an ambiguous write. The generated caller's hold remains in place.
 
+The [source recovery demo][source-recovery] stored a protected intent before
+submitting an atomic branch update, annotated tag creation, and create-only
+transaction marker. The marker binds the exact intent. The isolated writer
+had exclusive access to those operations, and the pre-push hook checked all
+three update tuples from the same Git negotiation. A fresh process recovered
+the operation after the Git client lost the provider status. GitHub's rule
+suite times describe individual rule evaluations. The hosted issuer still
+needs to consume that evidence and use a trusted time bound for the receipt.
+
+The SQLite manifest store qualifies the local authorization transaction. The
+database clock, authoritative policy generation, and claim owner and fence
+guard the same insert that publishes the manifest. The recovered row grants
+readback of that effect. GitHub ref and release writes require their own
+effect-time authorization. The store needs exclusive access, authenticated
+policy and worker identities, and clock and restore controls before deployment.
+
 [review]: https://github.com/verJSON/.github/issues/1954#issuecomment-7120662635
 [restart]: https://github.com/verJSON/.github/issues/1954#issuecomment-7134496147
 [concurrency]: https://github.com/verJSON/.github/issues/1954#issuecomment-7137729220
+[source-recovery]: https://github.com/verJSON/.github/issues/1954#issuecomment-7251437237
