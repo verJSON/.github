@@ -25,6 +25,7 @@ APP_CLIENT_ID = "Iv23liIrniWY27YJKYDP"
 REPOSITORY_ID = 1281540063
 REPOSITORY = "verJSON/demo-repository"
 WORKFLOW = f"{REPOSITORY}/.github/workflows/snapshot-handoff-demo.yml"
+RELEASE_WORKFLOW = f"{REPOSITORY}/.github/workflows/release.yml"
 PERMISSIONS = {"metadata": "read", "organization_custom_properties": "read"}
 NUMERIC_ID = re.compile(r"[1-9][0-9]{0,19}")
 MAX_FRAME = 8192
@@ -49,19 +50,28 @@ class Route:
     audience: str
     policy_workflow_sha: str = ""
     workflow: str = WORKFLOW
+    completion_policy: dict | None = None
 
     def __post_init__(self):
-        if (not re.fullmatch(r"refs/heads/test/1954-policy-broker-[a-z0-9-]+", self.ref)
-                or not re.fullmatch(r"[0-9a-f]{40}", self.sha)
+        if (not re.fullmatch(r"[0-9a-f]{40}", self.sha)
                 or self.audience not in DEMO_AUDIENCES
-                or self.workflow not in (WORKFLOW, f"{REPOSITORY}/.github/workflows/release.yml")
+                or self.workflow not in (WORKFLOW, RELEASE_WORKFLOW)
                 or (self.policy_workflow_sha
                     and (not re.fullmatch(r"[0-9a-f]{40}", self.policy_workflow_sha)
                          or self.audience != POLICY_AUDIENCE))):
             raise Denied("invalid protected demo route")
+        if self.ref == "refs/heads/main":
+            if (self.workflow != RELEASE_WORKFLOW or not self.policy_workflow_sha
+                    or not isinstance(self.completion_policy, dict) or not self.completion_policy
+                    or len(json.dumps(self.completion_policy)) > MAX_FRAME // 2):
+                raise Denied("invalid protected demo route")
+        elif (not re.fullmatch(r"refs/heads/test/1954-policy-broker-[a-z0-9-]+", self.ref)
+              or self.completion_policy is not None):
+            raise Denied("invalid protected demo route")
 
     def phase_audiences(self) -> dict[str, str]:
-        return {f"{self.audience}/{phase}/{self.policy_workflow_sha}": phase for phase in POLICY_PHASES}
+        phases = ("preflight", "publish") if self.completion_policy is not None else POLICY_PHASES
+        return {f"{self.audience}/{phase}/{self.policy_workflow_sha}": phase for phase in phases}
 
     def bind(self, claims: dict, now: int) -> tuple[str, str]:
         expected = {
@@ -234,7 +244,10 @@ def serve(route: Route, database: Path, credential: Path) -> None:
         timeout = 5
 
         def reply(self, status, body):
-            self.wfile.write(json.dumps({"status": status, "body": body}).encode() + b"\n")
+            response = json.dumps({"status": status, "body": body}).encode() + b"\n"
+            if len(response) > MAX_FRAME:
+                raise ValueError("policy grant exceeded its frame limit")
+            self.wfile.write(response)
 
         def handle(self):
             frame = self.rfile.readline(MAX_FRAME + 1)
@@ -262,7 +275,13 @@ def serve(route: Route, database: Path, credential: Path) -> None:
                 self.reply(502, {})
                 return
             try:
+                if route.completion_policy is not None:
+                    grant["completion_policy"] = route.completion_policy
                 self.reply(200, grant)
+            except ValueError:
+                revoke(grant["token"])
+                self.reply(502, {})
+                return
             except OSError:
                 revoke(grant["token"])
                 raise

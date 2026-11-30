@@ -74,6 +74,25 @@ class RouteTests(unittest.TestCase):
         with self.assertRaisesRegex(Denied, "admitted policy phase and contract"):
             lane.bind(claims, self.now)
 
+    def test_main_route_requires_generated_caller_and_only_admits_completion_phases(self):
+        reusable = "3" * 40
+        workflow = f"{REPOSITORY}/.github/workflows/release.yml"
+        audience = "https://nonprod.snapshot.verjson.com/v1/policy-token"
+        with self.assertRaisesRegex(Denied, "invalid protected demo route"):
+            Route("refs/heads/main", self.route.sha, audience, reusable, workflow)
+        binding = {"scope": ["https://github.com", "1281540063", "refs/tags/v0.0.1", "approved-destination"]}
+        lane = Route("refs/heads/main", self.route.sha, audience, reusable, workflow, completion_policy=binding)
+        claims = {**self.claims, "aud": f"{audience}/publish/{reusable}", "ref": lane.ref,
+                  "sub": f"repo:{REPOSITORY}:ref:{lane.ref}", "workflow_ref": f"{workflow}@{lane.ref}",
+                  "job_workflow_ref": f"{POLICY_WORKFLOW}@{reusable}", "job_workflow_sha": reusable}
+
+        self.assertEqual(lane.bind(claims, self.now), ("4567", "1"))
+        self.assertEqual(lane.phase(claims), "publish")
+        with self.assertRaisesRegex(Denied, "admitted policy phase"):
+            lane.bind({**claims, "aud": f"{audience}/snapshot/{reusable}"}, self.now)
+        with self.assertRaisesRegex(Denied, "protected demo route"):
+            lane.bind({**claims, "sha": "4" * 40}, self.now)
+
 
 class ReservationTests(unittest.TestCase):
     def test_duplicate_delivery_reserves_once_across_connections(self):
