@@ -14,10 +14,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import gen_app_client_id_guards
 WORKFLOW = ROOT / ".github/workflows/changelog-release.yml"
+WRAPPER = WORKFLOW.with_name("changelog-snapshot-policy.yml")
+POLICY = WORKFLOW.with_name("snapshot-release-policy.yml")
 TOKEN_ACTION = (
     "actions/create-github-app-token@"
     "bcd2ba49218906704ab6c1aa796996da409d3eb1"
 )
+POLICY_ATTEMPT = "snapshot_policy_attempt"
 
 
 def workflow_call(document: dict) -> dict:
@@ -36,29 +39,12 @@ def validate(document: dict, raw: str) -> list[str]:
         (step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@")),
         {},
     )
-    policy = next((step for step in steps if step.get("name") == "Require ordinary policy before snapshot authorization"), {})
-
     if document.get("permissions") != {"actions": "read", "contents": "read"}:
         problems.append("workflow GITHUB_TOKEN is not contents-read-only")
     if release.get("permissions") != {"contents": "read"}:
         problems.append("release-job GITHUB_TOKEN is not contents-read-only")
     if not (inputs.get("release_app_client_id") or {}).get("required"):
         problems.append("release_app_client_id is not required")
-    if (
-        not policy or not mint or steps.index(policy) >= steps.index(mint)
-        or policy.get("if") != "inputs.require_snapshot_release_policy && github.repository_owner_id == '279365001'"
-        or "continue-on-error" in policy
-        or policy.get("env", {}).get("RELEASE_POLICY_READ_TOKEN") != "${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}"
-        or 'rev-list --first-parent FETCH_HEAD | grep -Fx -- "$CONTRACT_REF"' not in policy.get("run", "")
-        or "sha256sum --check --status" not in policy.get("run", "")
-        or 'python3 -I "$policy_dir/snapshot_release_policy.py" --require-ordinary' not in policy.get("run", "")
-    ):
-        problems.append("protected snapshot policy must precede release-token minting")
-    policy_script = policy.get("run", "")
-    for name in ("snapshot_release_policy.py", "snapshot_receipt_inspect.py"):
-        digest = hashlib.sha256((ROOT / "scripts" / name).read_bytes()).hexdigest()
-        if f"{digest}  {name}" not in policy_script.splitlines():
-            problems.append(f"protected snapshot policy must pin the exact {name} bytes")
     if secrets or not (inputs.get("release_environment") or {}).get("required"):
         problems.append("release must require an environment instead of forwarded App keys")
     if mint.get("uses") != TOKEN_ACTION:
@@ -76,12 +62,72 @@ def validate(document: dict, raw: str) -> list[str]:
         problems.append("checkout does not persist the minted token")
     if "ORG_ADMIN_TOKEN" in raw or "secrets.push_token" in raw:
         problems.append("temporary broad release credential remains")
+    attempt_guard = {
+        "name": "Require snapshot policy from this attempt",
+        "if": "inputs.snapshot_policy_attempt != '' && inputs.snapshot_policy_attempt != github.run_attempt",
+        "run": "echo '::error::Snapshot policy must be checked again. Re-run all jobs or dispatch a new release.'\nexit 1\n",
+    }
+    if (inputs.get(POLICY_ATTEMPT, {}).get("default") != ""
+            or attempt_guard not in steps or not mint or steps.index(attempt_guard) >= steps.index(mint)):
+        problems.append("snapshot policy must belong to this attempt before minting")
     try:
         problems.extend(gen_app_client_id_guards._guard_problems(WORKFLOW, raw))
     except gen_app_client_id_guards.GuardGenerationError as error:
         problems.append(str(error))
     return problems
 
+
+
+def validate_snapshot_policy(wrapper: dict, policy: dict, inputs: dict) -> list[str]:
+    inputs = {name: value for name, value in inputs.items() if name != POLICY_ATTEMPT}
+    jobs = wrapper.get("jobs") or {}
+    expected_policy = {
+        "uses": "./.github/workflows/snapshot-release-policy.yml",
+        "permissions": {"id-token": "write"},
+        "with": {"phase": "snapshot", "contract_ref": "${{ inputs.contract_ref }}"},
+    }
+    expected_release = {
+        "needs": "policy",
+        "uses": "./.github/workflows/changelog-release.yml",
+        "permissions": {"actions": "read", "contents": "read"},
+        "secrets": "inherit",
+        "with": {name: "${{ inputs." + name + " }}" for name in inputs} | {
+            POLICY_ATTEMPT: "${{ needs.policy.outputs.checked_attempt || 'missing' }}",
+        },
+    }
+    problems = []
+    if (wrapper.get("permissions") != {} or workflow_call(wrapper) != {"inputs": inputs}
+            or jobs != {"policy": expected_policy, "release": expected_release}):
+        problems.append("snapshot policy must succeed before the release App key can be accessed")
+    policy_jobs = policy.get("jobs") or {}
+    check = policy_jobs.get("check") or {}
+    steps = check.get("steps") or []
+    if (policy.get("permissions") != {} or set(policy_jobs) != {"check"}
+            or set(check) != {"name", "runs-on", "timeout-minutes", "permissions", "steps", "outputs"}
+            or check.get("runs-on") != "ubuntu-24.04" or check.get("permissions") != {"id-token": "write"}
+            or len(steps) != 2):
+        return problems + ["snapshot OIDC must be confined to the protected GitHub-hosted policy job"]
+    step = steps[0]
+    code = step.get("run", "")
+    env = {"CONTRACT_REF": "${{ inputs.contract_ref }}", "POLICY_PHASE": "${{ inputs.phase }}"}
+    if (set(step) != {"name", "if", "shell", "env", "run"}
+            or step.get("if") != "github.repository_owner_id == '279365001'"
+            or step.get("env") != env or 'python3 -I -' not in code
+            or "sha256(content).hexdigest() != expected" not in code or "NoRedirect()" not in code
+            or '"--require-ordinary", phase, ref' not in code):
+        problems.append("snapshot policy must run only the pinned broker client")
+    if (steps[1] != {"name": "Record the checked run attempt", "id": "attempt", "shell": "bash",
+                     "run": "printf 'number=%s\\n' \"$GITHUB_RUN_ATTEMPT\" >> \"$GITHUB_OUTPUT\""}
+            or check.get("outputs") != {"checked_attempt": "${{ steps.attempt.outputs.number }}"}
+            or workflow_call(policy).get("outputs") != {
+                "checked_attempt": {"value": "${{ jobs.check.outputs.checked_attempt }}"},
+            }):
+        problems.append("policy success must attest this GitHub run attempt")
+    for name in ("snapshot_release_policy_oidc.py", "snapshot_release_policy.py", "snapshot_receipt_inspect.py"):
+        digest = hashlib.sha256((ROOT / "scripts" / name).read_bytes()).hexdigest()
+        if f'"{name}": "{digest}"' not in code:
+            problems.append(f"protected snapshot policy must pin the exact {name} bytes")
+    return problems
 
 def require_rejected(label: str, document: dict, raw: str) -> None:
     if not validate(document, raw):
@@ -107,15 +153,28 @@ def main() -> int:
     )
 
     mutations = []
-    mutant = copy.deepcopy(document)
-    mutable_steps = mutant["jobs"]["release"]["steps"]
-    policy_index = next(i for i, step in enumerate(steps) if step.get("name") == "Require ordinary policy before snapshot authorization")
-    mutable_steps.insert(mint_index, mutable_steps.pop(policy_index))
-    mutations.append(("snapshot policy checked after the release token", mutant, raw))
-    mutant = copy.deepcopy(document)
-    policy_run = mutant["jobs"]["release"]["steps"][policy_index]
-    policy_run["run"] = policy_run["run"].replace("rev-list --first-parent", "rev-list")
-    mutations.append(("snapshot policy executes a side-branch contract", mutant, raw))
+    wrapper = yaml.safe_load(WRAPPER.read_text())
+    policy = yaml.safe_load(POLICY.read_text())
+    problems = validate_snapshot_policy(wrapper, policy, call["inputs"])
+    if problems:
+        print("FAIL - " + "; ".join(problems))
+        return 1
+    unguarded = copy.deepcopy(wrapper)
+    del unguarded["jobs"]["release"]["needs"]
+    assert "must succeed before" in "; ".join(validate_snapshot_policy(unguarded, policy, call["inputs"]))
+    forwarded = copy.deepcopy(wrapper)
+    forwarded["jobs"]["release"]["permissions"]["id-token"] = "write"
+    assert "must succeed before" in "; ".join(validate_snapshot_policy(forwarded, policy, call["inputs"]))
+    unhashed = copy.deepcopy(policy)
+    policy_step = unhashed["jobs"]["check"]["steps"][0]
+    policy_step["run"] = policy_step["run"].replace("sha256(content).hexdigest()", "unchecked")
+    assert "only the pinned broker client" in "; ".join(validate_snapshot_policy(wrapper, unhashed, call["inputs"]))
+    stale = copy.deepcopy(document)
+    guard = next(step for step in stale["jobs"]["release"]["steps"]
+                 if step.get("name") == "Require snapshot policy from this attempt")
+    guard["if"] = "false"
+    assert "must belong to this attempt" in "; ".join(validate(stale, raw))
+    print("ok - snapshot policy is isolated and precedes the release App job")
 
     mutant = copy.deepcopy(document)
     mutant["permissions"]["contents"] = "write"

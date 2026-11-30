@@ -132,18 +132,23 @@ release authority to re-evaluate policy before granting write access.
 Existing generated callers continue to carry the interim hold. The custom
 property requires provisioning and explicit consumer assignment.
 
-Generated snapshot-only callers pin the policy action ahead of checkout and
-repeat the check before GitHub Release writes. The reusable snapshot workflow
-checks policy before minting the release App token when invoked by that
-generated caller. This integration applies to the verJSON organization. It
+Generated snapshot-only callers require a separate, pinned policy job before
+verification and again before GitHub Release writes, including immutable-tag
+resumes. A policy-gated snapshot wrapper requires the same policy workflow to
+succeed before calling the release App workflow. Only the policy jobs receive
+OIDC authority. Adopter code and the write jobs retain their existing
+permissions. This integration applies to the verJSON organization. It
 requires a runtime GitHub App installation token with organization Custom
 properties read and repository Metadata read. Keep the App key in Infisical
 under the custody of a protected signer. The signer verifies the requesting
-job's GitHub OIDC assertion against protected workflow, repository, and run
-identity before minting a short-lived installation token restricted to the
-approved repository and permission set. Its response carries the installation
-token and its expiration. The policy reader can authenticate the organization
-schema and the approved repository's policy with this grant.
+job's GitHub OIDC assertion against protected caller and reusable workflow
+identities, repository, run attempt, phase, and immutable contract ref before
+minting a short-lived installation token restricted to the approved repository
+and permission set. Its response carries the installation token and its
+expiration. The policy reader authenticates the organization schema and
+repository policy with this grant. The caller and wrapper require successful
+policy from the current attempt before checkout or writes. A selective rerun
+with a stale policy result must rerun all jobs or start a new dispatch.
 
 The temporary demo broker exercised this boundary with the existing Release
 App and a separate Unix signer. The protected workflow held the ordinary

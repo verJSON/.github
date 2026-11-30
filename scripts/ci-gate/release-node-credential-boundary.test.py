@@ -224,26 +224,37 @@ def validate_generated_workflow(workflow):
     )
     snapshot = jobs.get("snapshot") or {}
     snapshot_inputs = snapshot.get("with") or {}
-    policy_step = None
-    if snapshot_inputs.get("require_snapshot_release_policy") is True:
+    if "policy-preflight" in jobs:
         pin = snapshot_inputs.get("contract_ref", "")
-        policy_step = find_step(steps, "Require ordinary snapshot release policy")
         require(
             isinstance(pin, str) and re.fullmatch(r"[a-f0-9]{40}", pin)
-            and snapshot.get("uses") == f"verJSON/.github/.github/workflows/changelog-release.yml@{pin}"
-            and policy_step == {
-                "name": "Require ordinary snapshot release policy",
-                "if": "github.repository_owner_id == '279365001'",
-                "uses": f"verJSON/.github/.github/actions/snapshot-release-policy@{pin}",
-                "with": {"read-token": "${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}"},
+            and snapshot.get("uses") == f"verJSON/.github/.github/workflows/changelog-snapshot-policy.yml@{pin}"
+            and verify.get("needs") == "policy-preflight"
+            and "if" not in verify,
+            "snapshot policy must precede consumer verification",
+        )
+        for phase in ("preflight", "publish"):
+            expected = {
+                "uses": f"verJSON/.github/.github/workflows/snapshot-release-policy.yml@{pin}",
+                "permissions": {"id-token": "write"},
+                "with": {"contract_ref": pin, "phase": phase},
             }
-            and steps.index(policy_step) < steps.index(checkouts[0]),
-            "snapshot policy credential is not confined to the pinned pre-checkout action",
+            actual = dict(jobs.get(f"policy-{phase}") or {})
+            if phase == "publish":
+                require(actual.pop("needs", None) == ["verify", "snapshot"],
+                        "publication policy is outside the verified snapshot dependency chain")
+                require("needs.snapshot.result" in actual.pop("if", ""),
+                        "publication policy lacks an explicit resume condition")
+            require(actual == expected, "snapshot policy job is not confined to the pinned workflow")
+        publish = jobs.get("publish") or {}
+        require(
+            publish.get("permissions") == {"contents": "write"}
+            and publish.get("needs") == ["verify", "snapshot", "policy-publish"]
+            and "needs.policy-publish.result == 'success'" in publish.get("if", ""),
+            "snapshot publication must require successful protected policy",
         )
     for step in steps:
         if step is install:
-            continue
-        if step is policy_step:
             continue
         if step is state:
             serialized = json.dumps(step).replace(GITHUB_TOKEN_EXPRESSION, "")
@@ -380,22 +391,19 @@ class ReleaseNodeCredentialBoundaryTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 validate_generated_workflow(workflow)
 
-    def test_snapshot_policy_action_cannot_receive_additional_credentials(self):
+    def test_snapshot_policy_job_cannot_receive_additional_credentials(self):
         mutated = deepcopy(self.workflows["release-snapshot"])
-        steps = mutated["jobs"]["verify"]["steps"]
-        policy = find_step(steps, "Require ordinary snapshot release policy")
-        policy["env"] = {"OTHER_TOKEN": "${{ secrets.NODE_AUTH_TOKEN }}"}
-        with self.assertRaisesRegex(ValueError, "snapshot policy credential is not confined"):
+        mutated["jobs"]["policy-preflight"]["secrets"] = "inherit"
+        with self.assertRaisesRegex(ValueError, "snapshot policy job is not confined"):
             validate_generated_workflow(mutated)
 
-    def test_snapshot_policy_credential_cannot_follow_consumer_checkout(self):
+    def test_snapshot_verification_cannot_run_before_policy_or_use_oidc(self):
         mutated = deepcopy(self.workflows["release-snapshot"])
-        steps = mutated["jobs"]["verify"]["steps"]
-        policy = find_step(steps, "Require ordinary snapshot release policy")
-        steps.remove(policy)
-        checkout = next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@"))
-        steps.insert(steps.index(checkout) + 1, policy)
-        with self.assertRaisesRegex(ValueError, "snapshot policy credential is not confined"):
+        mutated["jobs"]["verify"].pop("needs")
+        with self.assertRaisesRegex(ValueError, "must precede consumer verification"):
+            validate_generated_workflow(mutated)
+        mutated["jobs"]["verify"]["permissions"]["id-token"] = "write"
+        with self.assertRaisesRegex(ValueError, "verify-job permissions are not limited"):
             validate_generated_workflow(mutated)
 
     def test_emitted_install_command_blocks_workspace_npmrc_before_npm(self):

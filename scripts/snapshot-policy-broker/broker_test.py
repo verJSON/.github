@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from signer import Denied, ISSUER, PERMISSIONS, REPOSITORY, WORKFLOW, Route, mint, reserve
+from signer import Denied, ISSUER, PERMISSIONS, POLICY_WORKFLOW, REPOSITORY, WORKFLOW, Route, mint, reserve
 
 
 class RouteTests(unittest.TestCase):
@@ -52,6 +52,28 @@ class RouteTests(unittest.TestCase):
         with self.assertRaisesRegex(Denied, "exact attempt"):
             self.route.bind({**self.claims, "run_attempt": "01"}, self.now)
 
+    def test_reusable_workflow_is_pinned_and_each_phase_has_an_audience(self):
+        reusable = "3" * 40
+        lane = Route(self.route.ref, self.route.sha,
+                     "https://nonprod.snapshot.verjson.com/v1/policy-token", reusable)
+        claims = {**self.claims, "aud": f"{lane.audience}/publish/{reusable}",
+                  "job_workflow_ref": f"{POLICY_WORKFLOW}@{reusable}", "job_workflow_sha": reusable}
+        self.assertEqual(lane.bind(claims, self.now), ("4567", "1"))
+        self.assertEqual(lane.phase(claims), "publish")
+        with self.assertRaisesRegex(Denied, "protected demo route"):
+            lane.bind({**claims, "job_workflow_sha": "4" * 40}, self.now)
+        with self.assertRaisesRegex(Denied, "admitted policy phase"):
+            lane.bind({**claims, "aud": f"{lane.audience}/other/{reusable}"}, self.now)
+
+    def test_policy_audience_requires_the_admitted_contract(self):
+        reusable = "3" * 40
+        lane = Route(self.route.ref, self.route.sha,
+                     "https://nonprod.snapshot.verjson.com/v1/policy-token", reusable)
+        claims = {**self.claims, "aud": f"{lane.audience}/snapshot/{'4' * 40}",
+                  "job_workflow_ref": f"{POLICY_WORKFLOW}@{reusable}", "job_workflow_sha": reusable}
+        with self.assertRaisesRegex(Denied, "admitted policy phase and contract"):
+            lane.bind(claims, self.now)
+
 
 class ReservationTests(unittest.TestCase):
     def test_duplicate_delivery_reserves_once_across_connections(self):
@@ -74,6 +96,17 @@ class ReservationTests(unittest.TestCase):
             with sqlite3.connect(database) as result:
                 rows = result.execute("SELECT run, attempt FROM reservations ORDER BY attempt").fetchall()
             self.assertEqual(rows, [("4567", "1"), ("4567", "2")])
+
+    def test_reusable_workflow_reservations_are_per_authorized_phase(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "attempts.sqlite3"
+            reserve(database, "4567", "1")
+            reserve(database, "4567", "1", "preflight")
+            reserve(database, "4567", "1", "publish")
+            with self.assertRaisesRegex(Denied, "already reserved"):
+                reserve(database, "4567", "1", "publish")
+            with self.assertRaisesRegex(Denied, "already reserved"):
+                reserve(database, "4567", "1")
 
 
 class MintTests(unittest.TestCase):

@@ -11,6 +11,11 @@ on:
         description: Immutable Verjson/.github commit containing this workflow
         required: true
         type: string
+      snapshot_policy_attempt:
+        description: Successful policy run attempt supplied by the snapshot wrapper
+        required: false
+        type: string
+        default: ''
       version:
         required: true
         type: string
@@ -43,11 +48,6 @@ on:
         description: Client ID for the dedicated release authorization App
         required: true
         type: string
-      require_snapshot_release_policy:
-        description: Check protected organization policy for the generated snapshot-only caller
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   actions: read
@@ -107,38 +107,11 @@ jobs:
             exit 1
           fi
           echo "Dispatched from $DEFAULT_BRANCH; proceeding."
-      - name: Require ordinary policy before snapshot authorization
-        if: inputs.require_snapshot_release_policy && github.repository_owner_id == '279365001'
-        shell: bash
-        env:
-          CONTRACT_REF: ${{ inputs.contract_ref }}
-          RELEASE_POLICY_READ_TOKEN: ${{ secrets.SNAPSHOT_RELEASE_POLICY_READ_TOKEN }}
-          GIT_CONFIG_GLOBAL: /dev/null
-          GIT_CONFIG_NOSYSTEM: '1'
-          GIT_NO_REPLACE_OBJECTS: '1'
-          GIT_TERMINAL_PROMPT: '0'
+      - name: Require snapshot policy from this attempt
+        if: inputs.snapshot_policy_attempt != '' && inputs.snapshot_policy_attempt != github.run_attempt
         run: |
-          [[ "$CONTRACT_REF" =~ ^[0123456789abcdef]{40}$ ]]
-          policy_dir="$(mktemp -d "$RUNNER_TEMP/snapshot-policy.XXXXXX")"
-          trap 'rm -rf -- "$policy_dir"' EXIT
-          (
-            unset RELEASE_POLICY_READ_TOKEN
-            git -C "$policy_dir" init --quiet
-            git -C "$policy_dir" remote add origin https://github.com/verJSON/.github.git
-            git -C "$policy_dir" fetch --quiet --no-tags --filter=blob:none origin refs/heads/main
-            # Permit only revisions admitted as the central mainline tree.
-            git -C "$policy_dir" rev-list --first-parent FETCH_HEAD | grep -Fx -- "$CONTRACT_REF" >/dev/null
-            for script in snapshot_release_policy.py snapshot_receipt_inspect.py; do
-              git -C "$policy_dir" show "$CONTRACT_REF:scripts/$script" > "$policy_dir/$script"
-            done
-            # The caller chooses a commit, but only these audited bytes receive the token.
-            cd "$policy_dir"
-            sha256sum --check --status <<'SHA256'
-          8476c79151fc74f743603453f4b6267f1473d29eeb5aab71ebad3c5b853451fd  snapshot_release_policy.py
-          2bb2a51ab28fc6bdbae1daf6b562c7420699266396ce0a9989b2018304ced71a  snapshot_receipt_inspect.py
-          SHA256
-          )
-          python3 -I "$policy_dir/snapshot_release_policy.py" --require-ordinary
+          echo '::error::Snapshot policy must be checked again. Re-run all jobs or dispatch a new release.'
+          exit 1
       - name: Validate GitHub App client ID
         id: generated_app_client_id_changelog-release_release_1
         shell: bash

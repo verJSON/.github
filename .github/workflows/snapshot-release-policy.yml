@@ -1,0 +1,75 @@
+name: Protected snapshot release policy
+on:
+  workflow_call:
+    inputs:
+      contract_ref:
+        required: true
+        type: string
+      phase:
+        required: true
+        type: string
+    outputs:
+      checked_attempt:
+        value: ${{ jobs.check.outputs.checked_attempt }}
+
+permissions: {}
+
+jobs:
+  check:
+    name: Resolve protected snapshot policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      checked_attempt: ${{ steps.attempt.outputs.number }}
+    steps:
+      - name: Require ordinary snapshot release policy
+        if: github.repository_owner_id == '279365001'
+        shell: bash
+        env:
+          CONTRACT_REF: ${{ inputs.contract_ref }}
+          POLICY_PHASE: ${{ inputs.phase }}
+        run: |
+          python3 -I - <<'PYTHON'
+          from hashlib import sha256
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          from urllib.request import HTTPRedirectHandler, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, request, fp, code, message, headers, newurl):
+                  return None
+
+          ref = os.environ["CONTRACT_REF"]
+          phase = os.environ["POLICY_PHASE"]
+          if not re.fullmatch(r"[0-9a-f]{40}", ref) or phase not in ("preflight", "snapshot", "publish"):
+              raise SystemExit("Invalid immutable snapshot policy contract")
+          # The caller supplies a ref. Only these audited bytes execute with OIDC.
+          audited = {
+                  "snapshot_release_policy_oidc.py": "56639cd211cedeb620d62b8d130ecf42c166cdaed135a1cc9b487a5caaed43b0",
+                  "snapshot_release_policy.py": "8476c79151fc74f743603453f4b6267f1473d29eeb5aab71ebad3c5b853451fd",
+                  "snapshot_receipt_inspect.py": "2bb2a51ab28fc6bdbae1daf6b562c7420699266396ce0a9989b2018304ced71a",
+          }
+          opener = build_opener(NoRedirect())
+          with tempfile.TemporaryDirectory(prefix="snapshot-policy-") as temporary:
+              root = Path(temporary)
+              for name, expected in audited.items():
+                  url = f"https://raw.githubusercontent.com/verJSON/.github/{ref}/scripts/{name}"
+                  with opener.open(url, timeout=12) as response:
+                      content = response.read(131073)
+                  if len(content) > 131072 or sha256(content).hexdigest() != expected:
+                      raise SystemExit("Snapshot policy contract digest differs")
+                  (root / name).write_bytes(content)
+              run = subprocess.run([sys.executable, "-IB", str(root / "snapshot_release_policy_oidc.py"),
+                                    "--require-ordinary", phase, ref], timeout=100)
+              raise SystemExit(run.returncode)
+          PYTHON
+      - name: Record the checked run attempt
+        id: attempt
+        shell: bash
+        run: printf 'number=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"

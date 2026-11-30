@@ -25,6 +25,7 @@ from snapshot_release_policy import (
 GITHUB_API = "https://api.github.com/"
 DEMO_REPOSITORY_ID = 1281540063
 DEMO_BROKER = "https://nonprod.snapshot.verjson.com/v1/policy-token"
+PHASES = ("preflight", "snapshot", "publish")
 GITHUB_OIDC_HOST = re.compile(
     r"(?:pipelines[a-z0-9-]*|run-actions-[0-9]+-azure-[a-z0-9]+(?:-[a-z0-9]+)*)\.actions\.githubusercontent\.com"
 )
@@ -62,11 +63,19 @@ def token_field(body: bytes, field: str) -> str:
     return value
 
 
-def resolve_brokered_release_policy(repository: int, oidc_url: str, oidc_credential: str) -> SnapshotReleaseMode:
+def resolve_brokered_release_policy(
+    repository: int, oidc_url: str, oidc_credential: str, *,
+    phase: str | None = None, contract_ref: str = "",
+) -> SnapshotReleaseMode:
     if repository != DEMO_REPOSITORY_ID:
         raise ReleasePolicyHeld("repository has no admitted broker route")
+    if phase is not None and phase not in PHASES:
+        raise ReleasePolicyHeld("snapshot policy phase is invalid")
+    if phase is not None and not re.fullmatch(r"[0-9a-f]{40}", contract_ref):
+        raise ReleasePolicyHeld("snapshot policy contract is invalid")
+    audience = DEMO_BROKER if phase is None else f"{DEMO_BROKER}/{phase}/{contract_ref}"
     try:
-        _, body = request("GET", assertion_endpoint(oidc_url, DEMO_BROKER), oidc_credential)
+        _, body = request("GET", assertion_endpoint(oidc_url, audience), oidc_credential)
         assertion = token_field(body, "value")
         _, grant = request("POST", DEMO_BROKER, assertion)
         policy_token = token_field(grant, "token")
@@ -84,8 +93,9 @@ def resolve_brokered_release_policy(repository: int, oidc_url: str, oidc_credent
 
 
 def main() -> int:
-    if sys.argv[1:] != ["--require-ordinary"]:
-        print("Usage: snapshot_release_policy_oidc.py --require-ordinary", file=sys.stderr)
+    args = sys.argv[1:]
+    if args[:1] != ["--require-ordinary"] or len(args) not in (1, 3):
+        print("Usage: snapshot_release_policy_oidc.py --require-ordinary [phase contract-ref]", file=sys.stderr)
         return 2
     repository = os.environ.get("GITHUB_REPOSITORY_ID", "")
     try:
@@ -94,6 +104,8 @@ def main() -> int:
         mode = resolve_brokered_release_policy(
             int(repository), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""),
             os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""),
+            phase=args[1] if len(args) == 3 else None,
+            contract_ref=args[2] if len(args) == 3 else "",
         )
         if mode is not SnapshotReleaseMode.ORDINARY:
             raise ReleasePolicyHeld("repository requires authenticated downstream completion")

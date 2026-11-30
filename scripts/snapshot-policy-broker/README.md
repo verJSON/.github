@@ -7,7 +7,8 @@ Let's Encrypt. The IP listener retains its separate short-lived certificate.
 The signer accepts only the audience in the installed route. The
 credential-free gateway listens on loopback. The signer accepts bounded
 requests over its systemd-activated Unix socket and verifies GitHub's OIDC
-signature and exact route before reserving one mint per run and attempt.
+signature and exact route before reserving one mint per run, attempt, and
+policy phase. Legacy demo routes reserve one mint per run and attempt.
 The SQLite reservation lives under `/var/lib/verjson-policy-signer` across
 restarts. A reserved attempt stays held when GitHub's answer is ambiguous.
 Use a fresh authorized attempt to retry.
@@ -26,8 +27,12 @@ Installation requires Debian's `python3-jwt` and `python3-cryptography`,
 Caddy 2.11, and a populated encrypted credential at
 `/etc/verjson-policy-broker/infisical-universal.cred`. Protect the exact demo
 ref against updates and deletions, verify its commit, and pass a reviewed JSON
-file with only `ref`, `sha`, and `audience` to `install.sh` as root on the
-dedicated nonproduction VPS. Use the HTTPS endpoint above as the audience.
+file with `ref`, `sha`, and `audience` to `install.sh` as root on the dedicated
+nonproduction VPS. For a reusable workflow route, add `policy_workflow_sha`
+with the reviewed canonical commit and set `workflow` to the admitted caller
+path when it differs from `snapshot-handoff-demo.yml`. Use the HTTPS endpoint
+above as the base audience. Each reusable policy phase appends its name and
+the immutable contract SHA to the signed audience.
 The installer checks the isolated Nexus container, installs the services, and
 restarts the signer and gateway so a route update takes effect. Stop the
 gateway and signer socket to withdraw service. Preserve the ledger through

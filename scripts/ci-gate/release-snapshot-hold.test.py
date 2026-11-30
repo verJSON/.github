@@ -19,17 +19,20 @@ class SnapshotCompletionHold(unittest.TestCase):
     def test_protected_policy_is_pinned_before_checkout_and_release_writes(self):
         workflow = generate('release-snapshot')
         verify = workflow.split('\n  verify:\n', 1)[1].split('\n  snapshot:\n', 1)[0]
-        snapshot = workflow.split('\n  snapshot:\n', 1)[1].split('\n  publish:\n', 1)[0]
+        snapshot = workflow.split('\n  snapshot:\n', 1)[1].split('\n  policy-publish:\n', 1)[0]
         publish = workflow.split('\n  publish:\n', 1)[1]
-        marker = '- name: Require ordinary snapshot release policy'
-        pin = f'verJSON/.github/.github/actions/snapshot-release-policy@{PIN}'
-        for job in (verify, publish):
-            first_check = job.index(marker)
-            self.assertLess(first_check, job.index('uses: actions/checkout@'))
-            self.assertIn(f'uses: {pin}', job)
-        self.assertIn('require_snapshot_release_policy: true', snapshot)
-        self.assertEqual(publish.count(marker), 2)
-        self.assertLess(publish.rindex(marker), publish.index(' - name: Publish the snapshot release notes'))
+        self.assertIn("needs: policy-preflight", verify)
+        self.assertIn(f"uses: verJSON/.github/.github/workflows/changelog-snapshot-policy.yml@{PIN}", snapshot)
+        self.assertIn("needs: [verify, snapshot, policy-publish]", publish)
+        self.assertIn("needs.policy-publish.result == 'success'", publish)
+        self.assertIn("needs.snapshot.result == 'skipped' && needs.verify.outputs.snapshot-exists == 'true'", publish)
+        for phase, job in (('preflight', verify), ('publish', publish)):
+            with self.subTest(phase=phase):
+                self.assertIn(f"if: needs.policy-{phase}.outputs.checked_attempt != github.run_attempt", job)
+                self.assertLess(job.index('Require snapshot policy from this attempt'), job.index('uses: actions/checkout@'))
+        self.assertNotIn("id-token: write", verify)
+        self.assertNotIn("id-token: write", publish)
+        self.assertNotIn("SNAPSHOT_RELEASE_POLICY_READ_TOKEN", workflow)
 
     def test_selected_policy_fails_before_any_checkout_and_publish(self):
         workflow = generate('release-snapshot', FLAG)

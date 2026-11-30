@@ -5485,7 +5485,7 @@ expect_release_mode_rejection release-artifact \
   build_matrix_dependency_index_changed \
   'build job is not the generated release-artifact build job (#975)'
 
-expect_rejection --reason "snapshot must grant only contents-read and environment-policy actions-read" "a snapshot caller granting GITHUB_TOKEN contents-write (#784)" grant_snapshot_github_token_write
+expect_rejection --reason "snapshot permissions differ from the pinned workflow contract" "a snapshot caller granting GITHUB_TOKEN contents-write (#784)" grant_snapshot_github_token_write
 expect_rejection --reason "runs the irreversible snapshot with no needs:, so a red tree is discovered only after the" "a snapshot job that verifies nothing first (#463, #464)" drop_snapshot_needs
 expect_rejection --reason "passes no explicit runner:, so the snapshot and the publish half can land on different" "a snapshot job with no explicit runner (#465)" drop_snapshot_runner
 expect_rejection --reason "does not condition resumed verification on an existing snapshot" "a resumed release that verifies the later dispatch tree instead of its tagged snapshot (#591)" drop_resume_snapshot_checkout
@@ -5833,7 +5833,7 @@ expect_rejection --reason 'does not match the approved release verification scri
   "a modified release-verification failure diagnostic (#1717)" noop_stamped_version_diagnostic
 expect_rejection --reason "exposes a GitHub or package secret beyond approved acquisition and restart-safe state" "an unrelated release step exposed to private-package auth (#569)" expose_private_token_to_unrelated_step
 expect_rejection --reason "has an ambiguous or malformed top-level trigger mapping: workflow_dispatch input schema" "a release caller reachable by a push to main" add_push_trigger
-expect_rejection --reason "does not call the release workflow at the pin" "a release caller on a mutable reusable ref" unpin_release_ref
+expect_rejection --reason "does not call the snapshot workflow at the pin" "a release caller on a mutable reusable ref" unpin_release_ref
 expect_rejection --reason "passes a contract_ref that differs from its changelog-release.yml pin" "a release caller whose contract_ref drifts from its uses pin" drift_release_contract_ref
 expect_rejection --reason "does not use Node 24 consistently" "a release caller whose Node version became Renovate-visible" expose_node_version_to_renovate
 expect_rejection --reason ".github/workflows/release.yml declares 0 generator-mode headers" "a hand-written release caller with no generator provenance" strip_release_provenance

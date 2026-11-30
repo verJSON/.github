@@ -28,6 +28,23 @@ class SnapshotPolicyOidcTest(unittest.TestCase):
         with self.assertRaisesRegex(policy.ReleasePolicyHeld, "already sets an audience"):
             policy.assertion_endpoint(OIDC + "&audience=other", policy.DEMO_BROKER)
 
+    def test_fixed_phase_uses_distinct_audience_at_same_endpoint(self):
+        contract = "3" * 40
+        with (patch.object(policy, "request", side_effect=[
+            (200, b'{"value":"assertion"}'), (200, b'{"token":"reader"}'), (204, b""),
+        ]) as request, patch.object(policy, "resolve_release_policy", return_value=policy.SnapshotReleaseMode.ORDINARY)):
+            self.assertIs(policy.resolve_brokered_release_policy(
+                policy.DEMO_REPOSITORY_ID, OIDC, "runner", phase="snapshot", contract_ref=contract,
+            ), policy.SnapshotReleaseMode.ORDINARY)
+        self.assertTrue(request.call_args_list[0].args[1].endswith(f"%2Fpolicy-token%2Fsnapshot%2F{contract}"))
+        self.assertEqual(request.call_args_list[1].args, ("POST", policy.DEMO_BROKER, "assertion"))
+
+    def test_phase_without_an_immutable_contract_holds_before_using_credentials(self):
+        with patch.object(policy, "request") as request:
+            with self.assertRaisesRegex(policy.ReleasePolicyHeld, "snapshot policy contract is invalid"):
+                policy.resolve_brokered_release_policy(policy.DEMO_REPOSITORY_ID, OIDC, "runner", phase="snapshot")
+        request.assert_not_called()
+
     def test_other_repository_is_held_before_using_the_runner_credential(self):
         with patch.object(policy, "request") as request:
             with self.assertRaisesRegex(policy.ReleasePolicyHeld, "no admitted broker route"):

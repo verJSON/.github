@@ -33,6 +33,9 @@ DEMO_AUDIENCES = {
     "https://nonprod.snapshot.verjson.com/v1/policy-token",
     "https://179.236.93.67/v1/policy-token",
 }
+POLICY_AUDIENCE = "https://nonprod.snapshot.verjson.com/v1/policy-token"
+POLICY_PHASES = ("preflight", "snapshot", "publish")
+POLICY_WORKFLOW = "verJSON/.github/.github/workflows/snapshot-release-policy.yml"
 
 
 class Denied(ValueError):
@@ -44,17 +47,26 @@ class Route:
     ref: str
     sha: str
     audience: str
+    policy_workflow_sha: str = ""
+    workflow: str = WORKFLOW
 
     def __post_init__(self):
         if (not re.fullmatch(r"refs/heads/test/1954-policy-broker-[a-z0-9-]+", self.ref)
                 or not re.fullmatch(r"[0-9a-f]{40}", self.sha)
-                or self.audience not in DEMO_AUDIENCES):
+                or self.audience not in DEMO_AUDIENCES
+                or self.workflow not in (WORKFLOW, f"{REPOSITORY}/.github/workflows/release.yml")
+                or (self.policy_workflow_sha
+                    and (not re.fullmatch(r"[0-9a-f]{40}", self.policy_workflow_sha)
+                         or self.audience != POLICY_AUDIENCE))):
             raise Denied("invalid protected demo route")
+
+    def phase_audiences(self) -> dict[str, str]:
+        return {f"{self.audience}/{phase}/{self.policy_workflow_sha}": phase for phase in POLICY_PHASES}
 
     def bind(self, claims: dict, now: int) -> tuple[str, str]:
         expected = {
             "iss": ISSUER,
-            "aud": self.audience,
+            "aud": claims.get("aud") if self.phase(claims) else self.audience,
             "sub": f"repo:{REPOSITORY}:ref:{self.ref}",
             "repository": REPOSITORY,
             "repository_id": str(REPOSITORY_ID),
@@ -62,11 +74,16 @@ class Route:
             "repository_visibility": "private",
             "ref": self.ref,
             "sha": self.sha,
-            "workflow_ref": f"{WORKFLOW}@{self.ref}",
+            "workflow_ref": f"{self.workflow}@{self.ref}",
             "workflow_sha": self.sha,
             "event_name": "workflow_dispatch",
             "runner_environment": "github-hosted",
         }
+        if self.policy_workflow_sha:
+            expected.update(
+                job_workflow_ref=f"{POLICY_WORKFLOW}@{self.policy_workflow_sha}",
+                job_workflow_sha=self.policy_workflow_sha,
+            )
         mismatches = [name for name, value in expected.items() if claims.get(name) != value]
         if mismatches:
             raise Denied("GitHub assertion does not match the protected demo route: " + ", ".join(mismatches))
@@ -81,6 +98,14 @@ class Route:
                 or not isinstance(attempt, str) or not NUMERIC_ID.fullmatch(attempt)):
             raise Denied("GitHub assertion lacks an exact attempt")
         return run, attempt
+
+    def phase(self, claims: dict) -> str:
+        if not self.policy_workflow_sha:
+            return ""
+        audience = claims.get("aud")
+        if not isinstance(audience, str) or audience not in self.phase_audiences():
+            raise Denied("GitHub assertion lacks an admitted policy phase and contract")
+        return self.phase_audiences()[audience]
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -103,7 +128,7 @@ def request(url, *, method="GET", bearer=None, body=None):
         return json.loads(data) if data else None
 
 
-def reserve(database: Path, run: str, attempt: str) -> None:
+def reserve(database: Path, run: str, attempt: str, phase: str = "") -> None:
     # Commit before attempting the upstream write. Uncertain mints stay reserved.
     try:
         with sqlite3.connect(database, timeout=2) as connection:
@@ -112,7 +137,15 @@ def reserve(database: Path, run: str, attempt: str) -> None:
                 "CREATE TABLE IF NOT EXISTS reservations ("
                 "run TEXT NOT NULL, attempt TEXT NOT NULL, PRIMARY KEY(run, attempt))"
             )
-            connection.execute("INSERT INTO reservations VALUES (?, ?)", (run, attempt))
+            if phase:
+                connection.execute(
+                    "CREATE TABLE IF NOT EXISTS phase_reservations ("
+                    "run TEXT NOT NULL, attempt TEXT NOT NULL, phase TEXT NOT NULL,"
+                    "PRIMARY KEY(run, attempt, phase))"
+                )
+                connection.execute("INSERT INTO phase_reservations VALUES (?, ?, ?)", (run, attempt, phase))
+            else:
+                connection.execute("INSERT INTO reservations VALUES (?, ?)", (run, attempt))
     except sqlite3.IntegrityError:
         raise Denied("GitHub attempt already reserved") from None
 
@@ -191,10 +224,11 @@ def serve(route: Route, database: Path, credential: Path) -> None:
         if now >= valid_until or kid not in keys:
             raise Denied("GitHub signing key is unavailable")
         key = keys[kid]
+        audience = tuple(route.phase_audiences()) if route.policy_workflow_sha else route.audience
         claims = jwt.decode(assertion, jwt.PyJWK.from_dict(key, algorithm="RS256").key, algorithms=["RS256"],
-                            issuer=ISSUER, audience=route.audience,
+                            issuer=ISSUER, audience=audience,
                             leeway=15, options={"require": ["iss", "aud", "iat", "nbf", "exp"]})
-        return route.bind(claims, int(time.time()))
+        return (*route.bind(claims, int(time.time())), route.phase(claims))
 
     class Handler(socketserver.StreamRequestHandler):
         timeout = 5
@@ -208,8 +242,8 @@ def serve(route: Route, database: Path, credential: Path) -> None:
                 self.reply(403, {})
                 return
             try:
-                run, attempt = identify(frame[:-1])
-                reserve(database, run, attempt)
+                run, attempt, phase = identify(frame[:-1])
+                reserve(database, run, attempt, phase)
             except Denied as failure:
                 print(f"policy grant denied: {failure}", flush=True)
                 self.reply(403, {})
@@ -232,7 +266,7 @@ def serve(route: Route, database: Path, credential: Path) -> None:
             except OSError:
                 revoke(grant["token"])
                 raise
-            print(f"issued scoped policy grant to run {run} attempt {attempt}", flush=True)
+            print(f"issued scoped policy grant to run {run} attempt {attempt} phase {phase or 'demo'}", flush=True)
 
     if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
         raise RuntimeError("expected one systemd socket")
