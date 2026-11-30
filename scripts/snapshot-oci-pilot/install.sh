@@ -29,7 +29,7 @@ fi
 install -d -m 0755 "$installation"
 install -d -m 0750 -g "$account" "$config" "$config/route"
 install -d -m 0700 -o "$account" -g "$account" "$state" "$witness"
-install -m 0644 "$source_root"/{snapshot_handoff,snapshot_oci_gateway,snapshot_publication,snapshot_publication_service,snapshot_receipt_inspect}.py "$installation/"
+install -m 0644 "$source_root"/{snapshot_gateway_completion,snapshot_handoff,snapshot_oci_gateway,snapshot_publication,snapshot_publication_service,snapshot_receipt_inspect}.py "$installation/"
 install -m 0640 -g "$account" "$route"/{route.json,oci.json,issuer-public.pem} "$config/route/"
 cp -R -- "$route/snapshot.git" "$config/route/"
 chown -R "$account:$account" "$config/route/snapshot.git"

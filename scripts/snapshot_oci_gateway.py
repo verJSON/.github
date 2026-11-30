@@ -14,7 +14,9 @@ import sqlite3
 import subprocess
 import sys
 from threading import Thread
+import time
 
+from snapshot_gateway_completion import encode, sign_completion
 from snapshot_publication import PublicationHeld, SnapshotPublicationStore
 from snapshot_publication_service import Publisher, serve
 from snapshot_receipt_inspect import ReceiptError, decode_receipt_json
@@ -205,10 +207,28 @@ def main(route: Path, state: Path, witness: Path, credentials: Path) -> None:
             thread.join()
 
 
+def attest(route: Path, state: Path, witness: Path) -> None:
+    protected = json.loads((route / "route.json").read_bytes())
+    snapshot = protected["delivery"]["snapshot_context"]
+    policy = protected["policy"]
+    scope = [policy["repository_authority"], policy["repository_id"], f"refs/tags/{snapshot['version']}",
+             policy["destination_id"]]
+    store = SnapshotPublicationStore(state / "publication.db", witness=witness)
+    outcome = store.lookup(encode(scope).decode("ascii"), protected["payloadSha256"])
+    if outcome is None:
+        raise PublicationHeld("gateway publication has not committed")
+    key = sys.stdin.buffer.read(4097)
+    if not 0 < len(key) <= 4096:
+        raise PublicationHeld("gateway completion key is unavailable")
+    print(sign_completion(outcome, key, now=int(time.time())))
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "initialize":
         SnapshotPublicationStore.initialize_pilot(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif len(sys.argv) == 5 and sys.argv[1] == "attest":
+        attest(*(Path(argument) for argument in sys.argv[2:]))
     elif len(sys.argv) == 5:
         main(*(Path(argument) for argument in sys.argv[1:]))
     else:
-        raise SystemExit("usage: snapshot_oci_gateway.py ROUTE STATE WITNESS CREDENTIALS | initialize DATABASE WITNESS")
+        raise SystemExit("usage: snapshot_oci_gateway.py ROUTE STATE WITNESS CREDENTIALS | initialize DATABASE WITNESS | attest ROUTE STATE WITNESS")

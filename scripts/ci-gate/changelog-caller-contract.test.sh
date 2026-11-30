@@ -7616,19 +7616,19 @@ write_generated_fixture "$held_snapshot/.github/workflows/release.yml" \
 write_generated_fixture "$held_snapshot/scripts/changelog-contract.test.sh" \
   contract-test "$sha" --require-downstream-completion
 schedule_adopter_script "$held_snapshot" '
-  if [ "$status" -eq 0 ]; then pass "selected downstream completion hold is accepted"; else fail "selected downstream completion hold is rejected"; fi
+  if [ "$status" -eq 0 ]; then pass "selected gateway completion gate is accepted"; else fail "selected gateway completion gate is rejected: $(grep -m 1 "^FAIL" "$ADOPTER_LOG")"; fi
 '
 python3 - "$held_snapshot/.github/workflows/release.yml" <<'PY_MUTATE_HOLD'
 import sys
 path = sys.argv[1]
 text = open(path).read()
-old = 'echo "::error::Downstream completion evidence is unavailable. Release remains on hold."\n          exit 1'
+old = '      require_completion: true'
 assert text.count(old) == 2
-text = text.replace(old, old.replace('exit 1', 'true'), 1)
+text = text.replace(old, '      require_completion: false', 1)
 open(path, 'w').write(text)
 PY_MUTATE_HOLD
 schedule_adopter_script "$held_snapshot" '
-  if [ "$status" -ne 0 ]; then pass "a weakened early downstream hold is rejected"; else fail "a weakened early downstream hold was accepted"; fi
+  if [ "$status" -ne 0 ]; then pass "removing the protected preflight completion check is rejected"; else fail "removing the protected preflight completion check was accepted"; fi
 '
 write_generated_fixture "$held_snapshot/.github/workflows/release.yml" \
   release-snapshot "$sha"

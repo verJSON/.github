@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from http.client import HTTPException
 import os
+import json
 from pathlib import Path
 import re
 import sys
+import time
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from urllib.request import Request, build_opener
 
@@ -13,6 +15,7 @@ if __name__ == "__main__" and sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from snapshot_receipt_inspect import ReceiptError, decode_receipt_json
+from snapshot_gateway_completion import require_frozen_tag, verify_completion
 from snapshot_release_policy import (
     MAX_METADATA_BYTES,
     ReleasePolicyHeld,
@@ -65,7 +68,7 @@ def token_field(body: bytes, field: str) -> str:
 
 def resolve_brokered_release_policy(
     repository: int, oidc_url: str, oidc_credential: str, *,
-    phase: str | None = None, contract_ref: str = "",
+    phase: str | None = None, contract_ref: str = "", completion_policy: dict | None = None,
 ) -> SnapshotReleaseMode:
     if repository != DEMO_REPOSITORY_ID:
         raise ReleasePolicyHeld("repository has no admitted broker route")
@@ -83,7 +86,11 @@ def resolve_brokered_release_policy(
             def fetch(path: str) -> bytes:
                 return request("GET", GITHUB_API + path, policy_token)[1]
 
-            return resolve_release_policy(repository, api_get=fetch)
+            mode = resolve_release_policy(repository, api_get=fetch)
+            if completion_policy is not None:
+                rule = fetch(f"repos/verJSON/demo-repository/rulesets/{completion_policy['ruleset']}")
+                require_frozen_tag(decode_receipt_json(rule, max_bytes=MAX_METADATA_BYTES), completion_policy)
+            return mode
         finally:
             status, _ = request("DELETE", GITHUB_API + "installation/token", policy_token)
             if status != 204:
@@ -94,22 +101,38 @@ def resolve_brokered_release_policy(
 
 def main() -> int:
     args = sys.argv[1:]
-    if args[:1] != ["--require-ordinary"] or len(args) not in (1, 3):
-        print("Usage: snapshot_release_policy_oidc.py --require-ordinary [phase contract-ref]", file=sys.stderr)
+    if (not args or args[0] not in ("--require-ordinary", "--require-completion") or len(args) not in (1, 3)
+            or (args[0] == "--require-completion" and (len(args) != 3 or args[1] not in ("preflight", "publish")))):
+        print("Usage: snapshot_release_policy_oidc.py {--require-ordinary|--require-completion} [phase contract-ref]", file=sys.stderr)
         return 2
     repository = os.environ.get("GITHUB_REPOSITORY_ID", "")
+    completion = args[0] == "--require-completion"
     try:
         if not re.fullmatch(r"[1-9][0-9]{0,18}", repository):
             raise ReleasePolicyHeld("dispatch repository ID is invalid")
+        policy = None
+        if completion:
+            policy = json.loads(Path(__file__).with_name("snapshot_completion_route.json").read_bytes())
+            snapshot, expires = verify_completion(
+                os.environ.get("GATEWAY_COMPLETION", ""), policy, repository=repository,
+                version=os.environ.get("RELEASE_VERSION", ""), now=int(time.time()),
+            )
         mode = resolve_brokered_release_policy(
             int(repository), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""),
             os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""),
             phase=args[1] if len(args) == 3 else None,
             contract_ref=args[2] if len(args) == 3 else "",
+            completion_policy=policy,
         )
-        if mode is not SnapshotReleaseMode.ORDINARY:
+        if completion:
+            if mode is not SnapshotReleaseMode.AUTHENTICATED_HANDOFF:
+                raise ReleasePolicyHeld("gateway completion requires current authenticated handoff policy")
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
+                output.write(f"tag_object={snapshot['tagObject']}\nsnapshot_commit={snapshot['snapshotCommit']}\n"
+                             f"completion_expires={expires}\n")
+        elif mode is not SnapshotReleaseMode.ORDINARY:
             raise ReleasePolicyHeld("repository requires authenticated downstream completion")
-    except ReleasePolicyHeld as error:
+    except (ReleasePolicyHeld, ReceiptError, OSError, ValueError, KeyError) as error:
         print(f"Release policy held: {error}", file=sys.stderr)
         return 1
     print(mode.value)

@@ -109,21 +109,31 @@ def validate_snapshot_policy(wrapper: dict, policy: dict, inputs: dict) -> list[
         return problems + ["snapshot OIDC must be confined to the protected GitHub-hosted policy job"]
     step = steps[0]
     code = step.get("run", "")
-    env = {"CONTRACT_REF": "${{ inputs.contract_ref }}", "POLICY_PHASE": "${{ inputs.phase }}"}
-    if (set(step) != {"name", "if", "shell", "env", "run"}
-            or step.get("if") != "github.repository_owner_id == '279365001'"
+    env = {"CONTRACT_REF": "${{ inputs.contract_ref }}", "POLICY_PHASE": "${{ inputs.phase }}",
+           "REQUIRE_COMPLETION": "${{ inputs.require_completion }}", "GATEWAY_COMPLETION": "${{ inputs.gateway_completion }}",
+           "RELEASE_VERSION": "${{ inputs.release_version }}"}
+    if (set(step) != {"name", "id", "if", "shell", "env", "run"} or step.get("id") != "policy"
+            or step.get("if") != "github.repository_owner_id == '279365001' || inputs.require_completion"
             or step.get("env") != env or 'python3 -I -' not in code
             or "sha256(content).hexdigest() != expected" not in code or "NoRedirect()" not in code
-            or '"--require-ordinary", phase, ref' not in code):
+            or 'mode = "--require-completion" if os.environ["REQUIRE_COMPLETION"] == "true" else "--require-ordinary"' not in code
+            or 'mode, phase, ref' not in code):
         problems.append("snapshot policy must run only the pinned broker client")
     if (steps[1] != {"name": "Record the checked run attempt", "id": "attempt", "shell": "bash",
                      "run": "printf 'number=%s\\n' \"$GITHUB_RUN_ATTEMPT\" >> \"$GITHUB_OUTPUT\""}
-            or check.get("outputs") != {"checked_attempt": "${{ steps.attempt.outputs.number }}"}
+            or check.get("outputs") != {"checked_attempt": "${{ steps.attempt.outputs.number }}",
+                                         "tag_object": "${{ steps.policy.outputs.tag_object }}",
+                                         "snapshot_commit": "${{ steps.policy.outputs.snapshot_commit }}",
+                                         "completion_expires": "${{ steps.policy.outputs.completion_expires }}"}
             or workflow_call(policy).get("outputs") != {
                 "checked_attempt": {"value": "${{ jobs.check.outputs.checked_attempt }}"},
+                "tag_object": {"value": "${{ jobs.check.outputs.tag_object }}"},
+                "snapshot_commit": {"value": "${{ jobs.check.outputs.snapshot_commit }}"},
+                "completion_expires": {"value": "${{ jobs.check.outputs.completion_expires }}"},
             }):
         problems.append("policy success must attest this GitHub run attempt")
-    for name in ("snapshot_release_policy_oidc.py", "snapshot_release_policy.py", "snapshot_receipt_inspect.py"):
+    for name in ("snapshot_release_policy_oidc.py", "snapshot_release_policy.py", "snapshot_receipt_inspect.py",
+                 "snapshot_gateway_completion.py", "snapshot_completion_route.json"):
         digest = hashlib.sha256((ROOT / "scripts" / name).read_bytes()).hexdigest()
         if f'"{name}": "{digest}"' not in code:
             problems.append(f"protected snapshot policy must pin the exact {name} bytes")

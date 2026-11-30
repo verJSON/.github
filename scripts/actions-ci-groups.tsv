@@ -212,6 +212,7 @@ changelog-release-1	python3 scripts/snapshot_handoff_github_test.py
 changelog-release-1	python3 scripts/snapshot_publication_test.py
 changelog-release-1	python3 scripts/snapshot_publication_service_test.py
 changelog-release-1	python3 scripts/snapshot_oci_gateway_test.py
+changelog-release-1	python3 scripts/snapshot_gateway_completion_test.py
 changelog-release-1	python3 scripts/snapshot_release_policy_test.py
 changelog-release-1	python3 scripts/snapshot_release_policy_oidc_test.py
 changelog-release-1	python3 scripts/snapshot-policy-broker/broker_test.py

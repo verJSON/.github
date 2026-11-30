@@ -189,8 +189,22 @@ can be recovered from the current ledger. Recovery from host replacement or
 simultaneous loss of both copies requires a separate continuity authority.
 The existing federation service has pre-submit approvals and remains outside
 this isolated transaction. Use Infisical-backed scoped credentials and retain
-the GitHub Release completion hold pending authenticated delivery of the
-gateway's committed result.
+the GitHub Release completion gate for the gateway's committed result.
+
+The protected gateway operator signs a short-lived attestation from the
+continuity-checked committed ledger. The approved verification key, repository,
+destination, payload, subject, tag object, and tag ruleset revision are pinned
+in the canonical contract. The verification job needs current managed policy
+and the signed completion before historical checkout. Just before publication,
+a separate policy job repeats those checks and records the current attempt and
+exact snapshot. The write job checks out the fully qualified tag and compares
+both the annotated tag object and peeled commit to those outputs before invoking
+the GitHub Release API. This profile resumes an existing protected snapshot.
+Fresh snapshot issuance uses its separately authorized producer. A user may
+resume an earlier committed result by requesting a fresh attestation of the same
+operation. The signer cannot create a publication or use a supplied receipt to
+invent a missing outcome. Routes outside the admitted pilot hold until their
+protected authority is configured.
 
 ## Transaction order and recovery
 
