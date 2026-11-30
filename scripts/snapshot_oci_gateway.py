@@ -13,7 +13,6 @@ from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import re
-from shutil import copyfileobj
 import sqlite3
 import subprocess
 import sys
@@ -35,6 +34,7 @@ MAX_OBJECT = 65536
 MAX_LAYER_BYTES = 2 * 1024**3
 MAX_IMAGE_BYTES = 4 * 1024**3
 ORIGIN_READ_SECONDS = 120
+CLIENT_SEND_SECONDS = 120
 BLOB_TRANSFERS = 4
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REPOSITORY = re.compile(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*")
@@ -235,6 +235,24 @@ class OCIRequest(BaseHTTPRequestHandler):
         if self.command == "GET":
             self.wfile.write(body)
 
+    def _bound_send_timeout(self, deadline: float) -> None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("OCI client send deadline elapsed")
+        self.connection.settimeout(min(self.timeout, remaining))
+
+    def _reply_verified(self, size: int, media_type: str, digest: str, stream: BinaryIO | None) -> None:
+        deadline = time.monotonic() + CLIENT_SEND_SECONDS
+        try:
+            self._bound_send_timeout(deadline)
+            self._reply(200, media_type=media_type, digest=digest, size=size)
+            if stream is not None:
+                while chunk := stream.read(MAX_OBJECT):
+                    self._bound_send_timeout(deadline)
+                    self.wfile.write(chunk)
+        except (TimeoutError, BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
     def do_GET(self):
         presented = self.headers.get("Authorization", "").encode("latin-1")
         if not hmac.compare_digest(presented, self.server.reader.authorization):
@@ -258,10 +276,7 @@ class OCIRequest(BaseHTTPRequestHandler):
             if resolved is None:
                 self._reply(404)
                 return
-            size, media_type, digest, stream = resolved
-            self._reply(200, media_type=media_type, digest=digest, size=size)
-            if stream is not None:
-                copyfileobj(stream, self.wfile, length=MAX_OBJECT)
+            self._reply_verified(*resolved)
 
     do_HEAD = do_GET
 

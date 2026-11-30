@@ -1,8 +1,9 @@
 """Verify the isolated OCI visibility boundary and independent continuity witness."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPMessage
 from http.server import ThreadingHTTPServer
 from io import BytesIO
 import json
@@ -146,6 +147,35 @@ class SnapshotOciGatewayTest(unittest.TestCase):
                 connection.close()
                 server.shutdown()
                 thread.join()
+
+    def test_http_send_deadline_releases_spool_despite_partial_progress(self):
+        body = BytesIO(b"x" * (3 * MAX_OBJECT))
+
+        @contextmanager
+        def read(*_, **__):
+            with body:
+                yield len(body.getbuffer()), "application/octet-stream", self.expected_digest, body
+
+        request = object.__new__(OCIRequest)
+        request.headers = HTTPMessage()
+        request.headers["Authorization"] = basic("reader", "example")
+        request.path = f"/v2/demo/image/blobs/{self.config_digest}"
+        request.command = "GET"
+        request.server = SimpleNamespace(reader=SimpleNamespace(authorization=self.reader.authorization, read=read))
+        request.close_connection = False
+        request.connection = Mock()
+        request.wfile = Mock()
+        request._reply = Mock()
+
+        with patch("snapshot_oci_gateway.time.monotonic", side_effect=[0, 0, 1, 119.5, 120]):
+            request.do_GET()
+
+        self.assertEqual(request.wfile.write.call_count, 2)
+        self.assertEqual([call.args[0] for call in request.connection.settimeout.call_args_list], [10, 10, 0.5])
+        request._reply.assert_called_once_with(200, media_type="application/octet-stream",
+                                               digest=self.expected_digest, size=3 * MAX_OBJECT)
+        self.assertTrue(request.close_connection)
+        self.assertTrue(body.closed)
 
     def test_unlisted_blob_is_never_requested_from_nexus(self):
         self.add_layer()

@@ -38,7 +38,9 @@ govern the transaction. Once committed, a reader can fetch only that manifest
 and its descriptors. Blob GET writes to an anonymous temporary file with
 bounded memory and verifies the full object before sending response headers.
 HEAD verifies bytes without spooling them. At most four concurrent blob
-operations hold slots through verification and delivery.
+operations hold slots through verification and delivery. A monotonic client
+send deadline bounds how long a reader can retain a verified spool, independently
+of the origin verification deadline.
 
 ## Qualification
 
