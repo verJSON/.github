@@ -266,12 +266,25 @@ few dependents.
 
 | Repository | Visibility | Why |
 | --- | --- | --- |
-| `agile-ai-manifesto` | Public | 10 KB in 10 files. One branch and no tags. No workflows (Actions off), packages, releases, repository secrets, environments, webhooks, open issues or pull requests. Nothing in this repository references it. It proves the minimal path and the visibility rule: a public GitHub repository becomes a *private* GitLab project. Its website deploys from GitHub through Cloudflare. The rehearsal never changes the repository, and it proves no integration follows the mirror. |
-| `demo-repository` | Private | 18 KB in 13 files. Two branches. No repository secrets, environments, webhooks, packages or LFS. Actions off. It is the **CI-leg candidate**: it has one portable, credentialless workload (`proof-html`) next to five merge-gate workflows that stay on GitHub under ADR 0161's privileged class, so the rehearsal exercises workload classification too. The only references to it here are historical captures (ADR 0091 and a 2026-09-27 merge-gate fixture) that never read its live state. |
-| `required-reviewers-rehearsal` | Private | 5 KB. Four branches. No workflows. A `CODEOWNERS` file. It is a throwaway created for #1816 and marked safe to delete. It proves multi-branch ref equality and that `CODEOWNERS` is inert on CE. The incremental-sync probes (branch and tag create, move and delete) write only here; they need its default branch and a second branch at a different commit. If it has been deleted by rehearsal time, the rehearsal stops until the owner names a replacement and this record and the plan are amended. |
+| `agile-ai-manifesto` | Public | 85 KB in 29 files. Four branches: `main` and three Renovate branches. No tags. One workflow (`ci.yml`), and Actions is on. No packages, releases, repository Actions secrets, environments, webhooks or LFS anywhere in its history. Its open issue and pull requests stay on GitHub (§4). Other repositories' documentation and fixtures refer to its website and consent integration, not to its Git data. It proves the minimal path and the visibility rule: a public GitHub repository becomes a *private* GitLab project. Its website deploys from GitHub through Cloudflare. The rehearsal never changes the repository, and it proves no integration follows the mirror. Renovate is held on it for the window (rehearsal plan §0). |
+| `required-reviewers-rehearsal` | Private | 5 KB in 4 files. Four branches; `t5-readme` points at a different commit from `main`. No tags or workflows, and no packages, releases, repository Actions secrets, environments, webhooks or LFS. A `CODEOWNERS` file. It is a throwaway created for #1816 and marked safe to delete. Nothing outside this record and the plan refers to it. It proves multi-branch ref equality and that `CODEOWNERS` is inert on CE. The incremental-sync probes (branch and tag create, move and delete) write only here; they need its default branch and a second branch at a different commit, which preflight rechecks. If it has been deleted by rehearsal time, the rehearsal stops until the owner names a replacement and this record and the plan are amended. |
+| `scrm-schema` | Private | 20 KB in 12 files: YAML mappings, their documentation and two Python scripts. One branch and three commits. No tags, workflows, environments, releases, repository Actions secrets, webhooks or LFS, and no linked package. An organization-wide code search finds no repository or workflow that refers to it. It proves a second private repository with no CI surface. |
+
+The facts above were read with `gh` and a full fetch on 2026-11-30, and every wave's
+preflight reads them again. None of the three has a tag, so wave 0 does not prove that
+an existing annotated or signed tag object keeps its exact bytes. The receipt records
+that gap, and wave 1 proves it on a signed annotated tag object before it reaches
+`mirrored`. The CI-leg repository (rehearsal plan §9) is chosen from this set by a later
+amendment.
 
 Not chosen:
 
+- `demo-repository`, the original third candidate. By 2026-11-30 it had 6 environments
+  and 2 releases, which make it wave 2 by rule, plus 23 tags, 23 branches, 15 workflows
+  and the snapshot-handoff custom properties of an active fixture. Preflight would stop
+  on it (ARB Q1-B).
+- `video-generation` is the owner-approved alternate for a wave 0 slot. It may replace
+  one only after a secret scan of its `.env.example` and history.
 - `verjson-tsconfig` is small, but it is a published npm package that Node repositories
   depend on.
 - The `verjson-*-template` repositories validate with `secrets.SUBMODULES_TOKEN`.
@@ -373,8 +386,8 @@ by measured archive sizes after wave 1.
 
 **Rehearsal residue.** Teardown does not purge backups. Backups taken while wave 0 exists
 keep those projects for up to 400 days under `monthly/`. That is acceptable because the
-wave 0 repositories are low-sensitivity: one is public, one is a demo, and one is a
-throwaway. It is one more reason they were chosen.
+wave 0 repositories are low-sensitivity: one is public, one is a throwaway, and one is
+a small schema-mapping repository that nothing depends on. It is one more reason they were chosen.
 
 **Restore.** A GitLab restore brings the mirrors back as of the run. The worker then
 fast-forwards them from GitHub. Two additions to ADR 0256 §6's drill checks:
@@ -407,8 +420,8 @@ cycle. The lag alert excludes the window.
 - [ ] Approve running wave 0 under the rehearsal plan after ARB review. That covers the
       rehearsal group, the mirror service account, the deploy keys and the probe writes
       in `required-reviewers-rehearsal`.
-- [ ] Decide whether to enable Actions on `demo-repository` for the CI leg's comparison
-      window. Actions is off by owner directive (#1869).
+- [ ] Choose the CI-leg repository from the wave 0 set by amendment, and decide whether
+      Actions is enabled on it for the CI leg's comparison window (#1869).
 - [ ] Accept or reject #208's isolation evidence once it is posted.
 - [ ] Create the read-only GitHub App and approve its key custody on the host. This is
       needed before wave 1.

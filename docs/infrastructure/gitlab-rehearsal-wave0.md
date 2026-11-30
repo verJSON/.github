@@ -109,7 +109,10 @@ GL_SSH='ssh://git@<gitlab-ssh-host>:<gitlab-ssh-port>'
 GL_GROUP='<rehearsal-group>'
 GH_ORG='verJSON'
 WORK='<work>'
-REPOS='agile-ai-manifesto demo-repository required-reviewers-rehearsal'
+REPOS='agile-ai-manifesto required-reviewers-rehearsal scrm-schema'
+# The §9 CI-leg repository, one of REPOS. Empty until a later amendment of ADR 0258
+# chooses it (ARB Q2-A); §9 stops while it is empty.
+WAVE0_CI_REPO=''
 WAVE0_RUNBOOK_COMMIT='<reviewed-immutable-runbook-commit>'
 # ssh reads UserKnownHostsFile as a space-separated list, so no quoting makes a
 # whitespace path safe there.
@@ -715,8 +718,10 @@ for r in $REPOS; do
 done
 ```
 
-None of the three repositories has a tag before §8.2. The tag-deletion test therefore
-runs there.
+§8.1 does not try a tag deletion: that needs a tag the rehearsal created, so the test runs
+in §8.2. §2.2 prints each repository's tag count. On 2026-11-30 none of the three had a
+tag, so wave 0 does not prove that an existing annotated or signed tag keeps its exact
+bytes. Record the tag coverage achieved in the receipt (§12); wave 1 owes that proof.
 
 ### 8.2 Incremental sync probes in `required-reviewers-rehearsal`
 
@@ -806,8 +811,10 @@ is first measured in wave 1, against the scheduled worker.
 - [ ] `verjson-ci` has released, at an immutable version, the generator for the GitLab
       caller (verjson-ci#30). Until it exists, this section cannot run, and no caller is
       written by hand.
-- [ ] The owner has decided whether Actions is enabled on `demo-repository` for the
-      comparison window (#1869).
+- [ ] A later amendment of ADR 0258 has chosen the CI-leg repository from the wave 0
+      set, and `WAVE0_CI_REPO` in `env.sh` names it. The block below stops while it is
+      empty. The owner has decided whether Actions is enabled on it for the comparison
+      window (#1869).
 - [ ] Both forge owners approved the optional leg, its exact fixture IDs, isolated
       writer profile, branch names and intended workflow effects under §8. The
       approvals name the reviewed runbook commit and apply to this window.
@@ -823,15 +830,19 @@ is first measured in wave 1, against the scheduled worker.
 
 Save this source push block as `<work>/ci-source-push.sh`. Pass the exact branch name
 and the approved local checkout of the prepared commit. Do not bypass this block
-with a direct push. The private source-writer record follows §8.2 for
-`demo-repository`.
+with a direct push. The private source-writer record follows §8.2 for the CI-leg
+repository.
 
 ```sh
 #!/usr/bin/env bash
 . '<work>/env.sh'
 branch=$1
 case $branch in rehearsal/ci-parity|rehearsal/ci-inject-failure) ;; *) exit 1 ;; esac
-R=demo-repository
+R=${WAVE0_CI_REPO:-}
+if [ -z "$R" ] || [[ " $REPOS " != *" $R "* ]]; then
+  echo 'STOP: no CI-leg repository from the wave 0 set is approved for this window' >&2
+  exit 1
+fi
 use_source_writer "$R" || { echo 'STOP: approved source writer unavailable'; exit 1; }
 ref="refs/heads/$branch"
 oid=$(git -C "$2" rev-parse --verify 'HEAD^{commit}')
@@ -843,24 +854,24 @@ printf '%s\n' "$oid" > "$receipt"
 
 **Steps:**
 
-1. **Generate the callers.** On a new GitHub branch `rehearsal/ci-parity` of
-   `demo-repository`, run `<verjson-ci-generator-command>` from that pinned release for
-   the GitHub and GitLab callers of the repository's portable, credentialless workload
-   (`proof-html`). Push with the block above. Do not merge it.
+1. **Generate the callers.** On a new GitHub branch `rehearsal/ci-parity` of the CI-leg
+   repository, run `<verjson-ci-generator-command>` from that pinned release for the
+   GitHub and GitLab callers of the repository's portable, credentialless workload,
+   which the amendment that chooses the repository names. Push with the block above.
+   Do not merge it.
 2. **Admit the branch on GitLab.** Protect `rehearsal/*` on the GitLab project, pushable
    only by the deploy key, as in §5.5, so the protected-only runner admits it. Set
    `builds_access_level` to `enabled`. If the generator writes the caller somewhere other
    than `.gitlab-ci.yml`, set `ci_config_path` to that path.
-3. **Run the GitLab leg.** Run `sync.sh demo-repository`. The mirror push creates the
+3. **Run the GitLab leg.** Run `sync.sh "$WAVE0_CI_REPO"`. The mirror push creates the
    pipeline. Record it with
-   `gl "projects/$(pid demo-repository)/pipelines?sha=<sha>"`.
+   `gl "projects/$(pid "$WAVE0_CI_REPO")/pipelines?sha=<sha>"`.
 4. **Run the GitHub leg.** In a dedicated script that sources `env.sh` and successfully
-   calls `use_source_writer demo-repository`, run
-   `gh workflow run <github-caller-workflow> --repo verJSON/demo-repository --ref rehearsal/ci-parity`,
+   calls `use_source_writer "$WAVE0_CI_REPO"`, run
+   `gh workflow run <github-caller-workflow> --repo "verJSON/$WAVE0_CI_REPO" --ref rehearsal/ci-parity`,
    then `gh run watch`.
 5. **Inject a failure.** Use the same source push block for
-   `rehearsal/ci-inject-failure`, with one commit that breaks the declared workload,
-   such as a broken link in `index.html`.
+   `rehearsal/ci-inject-failure`, with one commit that breaks the declared workload.
    Repeat steps 3 and 4 for it.
 
 ## 10. Compare GitLab with GitHub Actions (read-only)
@@ -872,7 +883,7 @@ Apply ADR 0162's conformance contract to each pair of runs:
 - **Same image.** Both result envelopes name the same OCI digest.
 - **Same outcome.** Fetch both envelopes:
   - `gh run download <run-id> -n <envelope-artifact> -D "$WORK/ci/github"`;
-  - `gl "projects/$(pid demo-repository)/jobs/<job-id>/artifacts/<envelope-path>"`.
+  - `gl "projects/$(pid "$WAVE0_CI_REPO")/jobs/<job-id>/artifacts/<envelope-path>"`.
 
   Normalize them with the `verjson-ci` release's own normalizer
   (`<verjson-ci-normalize-command>`), never a hand-written one. The normalized envelopes
@@ -1076,7 +1087,7 @@ After teardown, by hand:
     `<branch-basename>.source.oid` as an explicit deletion lease and the same
     approved writer profile and fixture ID. Leave unrecorded, empty or changed
     refs alone and report their state;
-  - put `demo-repository`'s Actions setting back to its preflight state.
+  - put the CI-leg repository's Actions setting back to its preflight state.
 - Remove the local material:
   `find '<work>' -type f -name '*.key' -exec shred -u {} +`, then `rm -rf '<work>'`.
   Do this only after the readback below has passed. `shred` is best effort: it cannot
@@ -1153,6 +1164,7 @@ Owner approval: <link>   CI leg: <ran | blocked: #208 | blocked: generator>
 Per repository (from §7): <repo> refs=<n> objects=<n> objects-sha256=<hash> fsck=<pass|fail>
 Negative tests (§8.1): <pass | fail with reason>
 Probes (§8.2): branch create/delete <pass>; tag protected <pass>; moved and missing tags refused <pass>
+Tag coverage: <tags mirrored per repository; annotated or signed tag objects proven | none, owed by wave 1>
 CI comparison (§10): <same commit, digest and normalized outcome; injected failure | n/a>
 Teardown readback (§11): <pass | fail>
 Deviations from this plan: <none | list>
