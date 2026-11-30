@@ -170,6 +170,28 @@ transaction in isolation. Nexus qualification needs an explicitly approved
 nonproduction Nexus target and the scoped publisher path tracked in
 [verjson-ci#30](https://github.com/verJSON/verjson-ci/issues/30).
 
+The ratified [nonproduction pilot][oci-pilot] keeps layerless OCI content
+private in Nexus and makes the final tag visible through a loopback-only OCI
+reader on the dedicated test VPS. The protected release version names the
+gateway tag. The publisher's scoped policy authority serializes generation
+and ownership changes with the SQLite tag commit. GitHub classification
+establishes admission. Advancing the effective policy generation revokes
+pending publication authority. Consumers resolve a committed tag through
+authenticated GET and HEAD, with digest verification against private Nexus.
+
+The pilot stores its continuity witness outside the database restore set.
+Every state-changing transaction advances the witness before database commit.
+The publication transaction advances it before the guarded insert, which
+evaluates expiry and the clock floor under the same write lock.
+A partial internal commit or a stale database restore holds the route for
+operator reconciliation. A lost client response after the database commits
+can be recovered from the current ledger. Recovery from host replacement or
+simultaneous loss of both copies requires a separate continuity authority.
+The existing federation service has pre-submit approvals and remains outside
+this isolated transaction. Use Infisical-backed scoped credentials and retain
+the GitHub Release completion hold pending authenticated delivery of the
+gateway's committed result.
+
 ## Transaction order and recovery
 
 1. The pinned producer resolves current policy and authenticates the explicit
@@ -259,3 +281,4 @@ no authority to write to a registry or create a GitHub Release.
 [restart]: https://github.com/verJSON/.github/issues/1954#issuecomment-7134496147
 [concurrency]: https://github.com/verJSON/.github/issues/1954#issuecomment-7137729220
 [source-recovery]: https://github.com/verJSON/.github/issues/1954#issuecomment-7251437237
+[oci-pilot]: https://github.com/verJSON/.github/issues/1954#issuecomment-7267061187

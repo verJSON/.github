@@ -12,6 +12,7 @@ class PublisherBoundaryTest(unittest.TestCase):
         self.publisher.scope = ("github", "123", "refs/tags/v1", "demo")
         self.publisher.scope_text = '["github","123","refs/tags/v1","demo"]'
         self.publisher.store = Mock()
+        self.publisher.check_staged = None
         self.permit = {"generation": 1, "fence": 1, "payload": "sha256:" + "0" * 64, "owner": "another worker"}
         self.publisher.payload = self.permit["payload"]
 

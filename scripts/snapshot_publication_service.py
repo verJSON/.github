@@ -25,7 +25,7 @@ MAX_REQUEST_BYTES = 2 * MAX_ENVELOPE_BYTES
 
 
 class Publisher:
-    def __init__(self, route: Path, state: Path, credentials: Path) -> None:
+    def __init__(self, route: Path, state: Path, credentials: Path, *, store=None, check_staged=None) -> None:
         self.route = route
         config = json.loads((route / "route.json").read_bytes())
         self.delivery = HandoffDelivery(**config["delivery"])
@@ -44,7 +44,8 @@ class Publisher:
             or "operator" not in self.actors
         ):
             raise ValueError("invalid publisher credentials")
-        self.store = SnapshotPublicationStore(state / "publication.db")
+        self.store = store if store is not None else SnapshotPublicationStore(state / "publication.db")
+        self.check_staged = check_staged
 
     def verify_signature(self, frame: bytes, signature: bytes) -> bool:
         with tempfile.TemporaryDirectory() as temporary:
@@ -108,7 +109,7 @@ class Publisher:
                 claim = self.store.claim(receipt, owner=actor)
                 if method == "claim":
                     return asdict(claim)
-                publication = self.store.publish(claim)
+                publication = self.publish(claim)
             except (PublicationHeld, ReceiptError):
                 if method == "deliver":
                     print("Snapshot delivery held.", flush=True)
@@ -116,10 +117,15 @@ class Publisher:
             print("Snapshot delivery committed or reconciled.", flush=True)
             return publication
         if method == "publish":
-            return self.store.publish(self.claim_from_request(request, actor))
+            return self.publish(self.claim_from_request(request, actor))
         if method == "reconcile":
             return self.store.reconcile(self.claim_from_request(request, actor))
         raise PermissionError("worker is restricted to publication and reconciliation")
+
+    def publish(self, claim: PublicationClaim) -> dict:
+        if self.check_staged is not None:
+            self.check_staged()
+        return self.store.publish(claim)
 
 
 class RequestHandler(socketserver.StreamRequestHandler):
@@ -146,10 +152,11 @@ class RequestHandler(socketserver.StreamRequestHandler):
             pass
 
 
-def serve(route: Path, state: Path, credentials: Path) -> None:
+def serve(route: Path, state: Path, credentials: Path, *, publisher=None) -> None:
     if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
         raise RuntimeError("publisher requires an activated Unix socket")
-    publisher = Publisher(route, state, credentials)
+    if publisher is None:
+        publisher = Publisher(route, state, credentials)
     with socketserver.ThreadingUnixStreamServer("", RequestHandler, bind_and_activate=False) as server:
         server.socket.close()
         server.socket = socket.socket(fileno=3)

@@ -1,0 +1,9 @@
+[Unit]
+Description=Protected verJSON snapshot OCI pilot administration
+
+[Socket]
+ListenStream=/run/verjson-snapshot-oci-pilot.sock
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
