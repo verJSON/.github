@@ -42,3 +42,8 @@ through route updates and restarts. The broker profile authorizes completion
 checks for an existing snapshot. Source issuance and registry publication keep
 their separate custody and recovery contracts. Additional repositories require
 separate admission and live qualification.
+
+The managed Release caller resolves the explicitly requested existing snapshot
+without selecting unreleased fragments. The issuer already consumed the
+selection. The caller still checks the authoritative tag and authenticated
+snapshot commit before verification or publication.

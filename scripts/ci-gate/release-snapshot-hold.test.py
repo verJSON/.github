@@ -81,6 +81,26 @@ class SnapshotCompletionHold(unittest.TestCase):
     def test_ordinary_snapshot_has_no_completion_binding(self):
         self.assertNotIn('Bind the release to the authenticated gateway completion', generate('release-snapshot'))
 
+    def test_managed_resume_selects_committed_snapshot_with_no_pending_fragments(self):
+        workflow = generate('release-snapshot', FLAG)
+        step = workflow.split('      - name: Resolve the release selection and version\n', 1)[1]
+        command = step.split('        run: |\n', 1)[1].split('\n      - name:', 1)[0]
+        script = "\n".join(line.removeprefix("          ") for line in command.splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "CHANGELOG").mkdir()
+            (root / "CHANGELOG" / "v0.0.1.md").write_text("Immutable notes\n")
+            (root / ".changelog-contract").symlink_to(ROOT, target_is_directory=True)
+            output = root / "github-output"
+            env = {**os.environ, "COMPONENT": "", "EXPECTED_SELECTOR_DIGEST": "", "FRAGMENTS": "",
+                   "INPUT_VERSION": "v0.0.1", "PREFIX": "v", "GITHUB_WORKSPACE": tmp,
+                   "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                   "GITHUB_SHA": PIN}
+            result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("selected=true\nversion=v0.0.1\n", output.read_text())
+            self.assertIn("Resuming the immutable changelog snapshot", (root / "summary").read_text())
+
     def test_release_write_uses_deadline_after_github_lookup(self):
         workflow = generate('release-snapshot', FLAG)
         step = workflow.split('      - name: Publish the snapshot release notes\n', 1)[1]

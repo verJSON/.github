@@ -2665,8 +2665,10 @@ emit_release_snapshot() {
   # truncated in silence.
   local verify_dependency_steps snapshot_job preflight_policy publish_policy preflight_attempt
   local completion_input="" historical_ref="" historical_binding=""
+  local plan_step="$release_plan_step"
   if [ "$require_downstream_completion" = true ]; then
     historical_ref=refs/tags/
+    plan_step="${plan_step/release-plan --repo-root/release-plan --resume-existing --repo-root}"
     historical_binding="$(snapshot_completion_binding_step preflight)"
     completion_input="$(cat <<'EOF'
       gateway_completion:
@@ -2843,7 +2845,7 @@ ${release_head_binding_step}
           ref: ${ref}
           path: .changelog-contract
           persist-credentials: false
-${release_plan_step}
+${plan_step}
       - name: Resolve restart-safe release state
         id: release-state
         # The step clears shell startup, loader, and Git settings that could alter this lookup.
@@ -5183,6 +5185,7 @@ APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256 = {
     "release-node": "a7ec0ee88d55aa76b082522e210a5faa9eeab3aeaa101af6a984c5e50eb0bfe7",
     "release-artifact": "e00e288ecc4cd105b62d676db86ea13f19a91c7ed30bfd5b8be496a9b7cef6ee",
     "release-snapshot": "e00e288ecc4cd105b62d676db86ea13f19a91c7ed30bfd5b8be496a9b7cef6ee",
+    "release-snapshot-resume": "3729056169e776a651564ba2f0b9e032a9ffbe398858fa71006b3401e26afc64",
 }
 EXPECTED_RELEASE_STATE_ENV = {
     "VERSION": "${{ steps.release-version.outputs.version }}",
@@ -6538,11 +6541,8 @@ else:
 preacquisition_digest = hashlib.sha256(
     "\n".join(preacquisition_steps).encode()
 ).hexdigest()
-if (
-    release_mode not in APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256
-    or preacquisition_digest
-    != APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256.get(release_mode)
-):
+preacquisition_profile = "release-snapshot-resume" if completion_required else release_mode
+if preacquisition_digest != APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256.get(preacquisition_profile):
     problems.append(
         "contains an unapproved verify step before credentialed dependency installation "
         f"(#1717): {release_mode} pre-credential step digest {preacquisition_digest}"
@@ -7628,7 +7628,11 @@ PY
   grep -qF 'selection-digest: ${{ steps.release-version.outputs.selection-digest }}' \
     <<<"$verify_job" \
     || fail "$release_workflow does not propagate the resolved selection digest"
-  grep -qF 'release-plan --repo-root "$GITHUB_WORKSPACE"' \
+  release_plan_command='release-plan --repo-root "$GITHUB_WORKSPACE"'
+  if [ "$EXPECTED_DOWNSTREAM_COMPLETION_REQUIRED" = true ]; then
+    release_plan_command='release-plan --resume-existing --repo-root "$GITHUB_WORKSPACE"'
+  fi
+  grep -qF "$release_plan_command" \
     <<<"$verify_job" \
     || fail "$release_workflow does not resolve the version with the pinned release-plan engine"
   grep -qF 'GITHUB_STEP_SUMMARY' <<<"$verify_job" \
