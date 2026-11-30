@@ -10,14 +10,6 @@
 set -uo pipefail
 
 usage() { echo "usage: $0 <owner/repo> <head-sha> <pr-number>..." >&2; exit 2; }
-[ "$#" -ge 3 ] || usage
-repo="$1"
-head_sha="$2"
-shift 2
-prs=("$@")
-[[ "$repo" =~ ^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+$ ]] || usage
-[[ "$head_sha" =~ ^[0123456789abcdef]{40}$ ]] || usage
-for pr in "${prs[@]}"; do [[ "$pr" =~ ^[123456789][0123456789]*$ ]] || usage; done
 
 # The AI review App, whose merge-admission checks are this producer's output (the same
 # binding as MERGE_ADMISSION_APP_ID in merge-admission.sh and assert-mergeable-head.sh).
@@ -44,6 +36,17 @@ listing() { # label path field file
   jq -e '(.records | length) == .total' "$work/listing" >/dev/null || unreadable "the $1 listing is truncated"
   jq -c '.records' "$work/listing" >"$4" || unreadable "the $1 listing"
 }
+
+# The arguments are checked after every helper is defined, so each API path below sits in
+# one block with the constraint that makes it safe (default-branch-uri-encoding.test.sh).
+[ "$#" -ge 3 ] || usage
+repo="$1"
+head_sha="$2"
+shift 2
+prs=("$@")
+[[ "$repo" =~ ^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+$ ]] || usage
+[[ "$head_sha" =~ ^[0123456789abcdef]{40}$ ]] || { usage; exit 2; }
+for pr in "${prs[@]}"; do [[ "$pr" =~ ^[123456789][0123456789]*$ ]] || usage; done
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The code that turns these inputs into a verdict is an input too: a changed assertion,
@@ -125,7 +128,8 @@ jq -c '[.[] | del(.pull_requests, .repository) | .head_repository |= (.full_name
 : >"$work/ruleset_ids"
 jq -r '.base.ref' "$work/pulls" | sort -u >"$work/bases" || unreadable "the base refs"
 while IFS= read -r base; do
-  base_path="$(jq -rn --arg b "$base" '$b | @uri')" || unreadable "base ref $base"
+  base_path="$(jq -rn --arg b "$base" '$b | @uri')"
+  [ -n "$base_path" ] || unreadable "base ref $base cannot be encoded"
   gh api --paginate "repos/$repo/rules/branches/$base_path" </dev/null >"$work/pages" \
     || unreadable "could not read the rules of $base"
   jq -cse --arg b "$base" 'if all(.[]; type == "array") then {base: $b, rules: (add // [])}

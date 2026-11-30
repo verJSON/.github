@@ -2,15 +2,23 @@
 date: 2026-11-30
 issue: 2323
 impact: minor
-title: Record each merge-admission evaluation's input fingerprint on its check
+title: Skip unchanged heads in the scheduled merge-admission sweep
 ---
 
-Each merge-admission evaluation now digests every input the canonical assertion reads for
-its head (pull requests and their file lists, reviews, reviewer permissions, every check
-run except the producer's own, commit statuses, workflow runs, the base ref's rules and
-each workflows ruleset's version, and the evaluation code itself) after it creates the
-superseding in-progress check and before the assertion runs. It records that fingerprint
-and its verdict on the bound-App `merge-admission` check: on the success completion, or,
-for a gate refusal (exit 3-6), on the check it leaves in progress. A fault or an
-unreadable input records nothing. The required check, its fail-closed states, and every
-trigger are unchanged (ADR 0260, 2026-11-30 amendment; #2323).
+The 15-minute merge-admission sweep no longer starts a hosted evaluation for a head whose
+last evaluation still answers for it. Each evaluation now digests every input the
+canonical assertion reads for its head (pull requests and their file lists, reviews,
+reviewer permissions, every check run except the producer's own, commit statuses,
+workflow runs, the base ref's rules and each workflows ruleset's version, and the
+evaluation code itself) before the assertion runs, and records that fingerprint with its
+verdict on the bound-App `merge-admission` check: on the success completion, or, for a
+gate refusal (exit 3-6), on the check it leaves in progress.
+
+On a scheduled run only, the plan job drops a head when its current inputs digest to the
+recorded fingerprint, its newest `merge-admission` check is that bound-App record in the
+state the record claims, and the evaluation is not within 45 minutes of its six-hour
+ceiling. Any other case, any unreadable input, or a filter that fails evaluates the head
+as before. Event-driven runs and manual dispatches are unchanged, as are the required
+check, its fail-closed states, and every trigger. A sweep that verifies every head
+unchanged counts as the outage monitor's heartbeat. With N unchanged open heads, a sweep
+now costs one plan job instead of N + 3 jobs (ADR 0260, 2026-11-30 amendment; #2323).

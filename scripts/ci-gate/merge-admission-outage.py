@@ -35,6 +35,9 @@ CHANNEL = (
 )
 TRUNCATED = "producer run listing truncated inside the alert window"
 WAS_NOT_EVALUATED = "was not evaluated"
+# The scheduled sweep's plan job prints this when it read every planned head and found each
+# last evaluation still answering for unchanged inputs (ADR 0260, 2026-11-30 amendment).
+VERIFIED_UNCHANGED = "merge-admission sweep verified every planned head unchanged since its evaluation"
 # Conclusions that are not a successful evaluation and are not the cancelled class.
 # Anything else completed is reported, so a new GitHub conclusion cannot pass quietly.
 IN_PROGRESS = frozenset({"queued", "in_progress", "pending", "waiting", "requested"})
@@ -85,6 +88,11 @@ def is_evaluate_job(name: str) -> bool:
     return any(part == "evaluate" or part.startswith("evaluate ") for part in name.split(" / "))
 
 
+def is_plan_job(name: str) -> bool:
+    """True for the producer plan job, with or without its caller prefix."""
+    return name.split(" / ")[-1] == "plan"
+
+
 def job_started(job: dict) -> bool:
     started = job.get("started_at")
     return isinstance(started, str) and started != ""
@@ -116,13 +124,23 @@ def require_jobs(run: dict) -> list[dict]:
 
 
 def qualifies(run: dict) -> bool:
-    """A producer run that reached evaluate and concluded success."""
+    """A successful producer run that reached evaluate, or whose plan job verified every
+    planned head unchanged since its evaluation, so none needed evaluating."""
     if run.get("conclusion") != "success":
         return False
-    return any(
+    jobs = require_jobs(run)
+    evaluated = any(
         is_evaluate_job(job["name"]) and job_started(job) and job.get("conclusion") == "success"
-        for job in require_jobs(run)
+        for job in jobs
     )
+    verified = any(
+        is_plan_job(job["name"])
+        and job_started(job)
+        and job.get("conclusion") == "success"
+        and VERIFIED_UNCHANGED in annotation_messages(job, f"run {run.get('id')}")
+        for job in jobs
+    )
+    return evaluated or verified
 
 
 def classify(snapshot: dict) -> list[str]:
@@ -301,6 +319,13 @@ def _jobs(fetch, repository: str, run_id: int, with_annotations: bool) -> list[d
         "jobs",
     )
     jobs = []
+    # A run that evaluated nothing can qualify only through its plan job's marker, so only
+    # then is the plan job's one annotation page read.
+    evaluated = any(
+        isinstance(job, dict) and isinstance(job.get("name"), str) and is_evaluate_job(job["name"])
+        and isinstance(job.get("started_at"), str) and job["started_at"]
+        for job in raw
+    )
     for job in raw:
         if not isinstance(job, dict) or not isinstance(job.get("name"), str):
             raise OutageDataError(f"run {run_id} job has no name")
@@ -310,7 +335,9 @@ def _jobs(fetch, repository: str, run_id: int, with_annotations: bool) -> list[d
         annotations: list[str] = []
         # The warning is printed by the evaluate step. Other started jobs are not
         # re-read, so a sweep does not spend a request per plan and key-policy job.
-        if with_annotations and isinstance(started, str) and started and is_evaluate_job(job["name"]):
+        if with_annotations and isinstance(started, str) and started and (
+            is_evaluate_job(job["name"]) or (is_plan_job(job["name"]) and not evaluated)
+        ):
             annotations = _annotations(fetch, repository, _check_run_id(job, f"run {run_id}"))
         completed = job.get("completed_at")
         jobs.append(
