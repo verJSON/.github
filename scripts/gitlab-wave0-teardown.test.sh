@@ -12,6 +12,7 @@ printf '4\n' > "$scratch/group.id"
 printf '7\n' > "$scratch/demo.project.id"
 printf '8\n' > "$scratch/demo.key.id"
 printf '9\n' > "$scratch/sa.id"
+printf '0123456789ab\n' > "$scratch/run.id"
 printf 'ssh-ed25519 ABC fixture\n' > "$scratch/demo.key.pub"
 cat > "$scratch/fake" <<'FAKE'
 set -euo pipefail
@@ -75,9 +76,10 @@ gl() {
       if [[ $scenario == project-account ]]; then echo '[{"id":51}]'; else echo '[]'; fi ;;
     '--paginate groups/4/service_accounts?'*)
       if [[ $scenario == omitted-account || $scenario == unreadable-account ]]; then echo '[]'
-      elif [[ $scenario == unknown-account ]]; then echo '[{"id":99,"name":"verJSON mirror (wave 0 rehearsal)"}]'
+      elif [[ $scenario == unknown-account ]]; then echo '[{"id":99,"name":"verJSON mirror (wave 0 rehearsal 0123456789ab)"}]'
+      elif [[ $scenario == other-run-account ]]; then echo '[{"id":9,"name":"verJSON mirror (wave 0 rehearsal ba9876543210)"}]'
       elif grep -q '^groups/4/service_accounts/' "$WORK/writes" 2>/dev/null; then echo '[]'
-      else echo '[{"id":9,"name":"verJSON mirror (wave 0 rehearsal)"}]'; fi ;;
+      else echo '[{"id":9,"name":"verJSON mirror (wave 0 rehearsal 0123456789ab)"}]'; fi ;;
     '--paginate groups/4/descendant_groups?'*)
       if [[ $scenario == descendant ]]; then echo '[{"id":10}]'; else echo '[]'; fi ;;
     *) return 1 ;;
@@ -89,10 +91,10 @@ git() {
   if [[ $scenario == probe-ref ]]; then printf 'fixtureoid\trefs/heads/wave0-probe\n'; fi
 }
 FAKE
-sed -n '/^captured_id() {$/,/^}$/p; /^rehearsal_group() {$/,/^}$/p' "$runbook" >> "$scratch/fake"
+sed -n '/^captured_id() {$/,/^}$/p; /^rehearsal_group() {$/,/^}$/p; /^wave0_run_id() {$/,/^}$/p' "$runbook" >> "$scratch/fake"
 printf '. "$WORK/teardown"\n' >> "$scratch/fake"
 
-for scenario in unknown-project bad-project-marker unknown-key failed-key-list unknown-account \
+for scenario in unknown-project bad-project-marker unknown-key failed-key-list unknown-account other-run-account \
   descendant project-account omitted-project mismatched-group unknown-group-runner unknown-project-runner \
   omitted-account unreadable-account missing-group-live-account \
   empty-receipt recorded-runner-unattested recorded-runner-present; do
@@ -101,7 +103,7 @@ for scenario in unknown-project bad-project-marker unknown-key failed-key-list u
     bad-project-marker) expected='project path, namespace or marker changed' ;;
     unknown-key) expected='deploy key has no matching create receipt' ;;
     failed-key-list) expected='cannot enumerate deploy keys' ;;
-    unknown-account) expected='unrecognized service account' ;;
+    unknown-account|other-run-account) expected='unrecognized service account' ;;
     descendant) expected='rehearsal group has descendants' ;;
     project-account) expected='project has unrecognized service accounts' ;;
     omitted-project) expected='captured project omitted from inventory is not confirmed absent' ;;

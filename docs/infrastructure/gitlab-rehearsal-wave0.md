@@ -171,6 +171,11 @@ captured_id() {
   [[ $id =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$id"
 }
+# wave0_run_id: this run's identity, written once in §1. §5 puts it in the service
+# account's name, so teardown recognizes only the account this run created.
+wave0_run_id() {
+  grep -sx '[0-9a-f]\{12\}' "$WORK/run.id"
+}
 # Path and marker corroborate the create receipt. Neither replaces it.
 rehearsal_group() {
   local g rc=0 id capture_rc=0
@@ -283,6 +288,9 @@ git config --file "$WORK/gitconfig" core.hooksPath /dev/null
 git config --file "$WORK/gitconfig" credential.https://github.com.helper '!gh auth git-credential'
 git config --file "$WORK/gitconfig" user.name 'wave0 rehearsal'
 git config --file "$WORK/gitconfig" user.email 'wave0@invalid.example'
+# This run's identity, created once and never reused.
+[ -e "$WORK/run.id" ] || printf '%s\n' "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" > "$WORK/run.id"
+wave0_run_id >/dev/null || { echo 'STOP: unreadable run identity'; exit 1; }
 # Pin exactly one Ed25519 host key, and only if it matches the private record.
 ssh-keyscan -t ed25519 -p '<gitlab-ssh-port>' '<gitlab-ssh-host>' 2>/dev/null \
   | grep -v '^#' > "$WORK/known_hosts.candidate" || true
@@ -542,14 +550,28 @@ Deploy keys in `allowed_to_push` and `allowed_to_create` (§5.5) are Free only f
 GitLab 18.10, and service accounts only from 18.11; §2.1 has already refused an older
 instance.
 
+Every create below follows §3's receipt rule: the receipt is reserved before the POST,
+and only a response that matches the request, and whose ID is absent from §2.1's
+snapshot, fills it. An ambiguous response leaves the receipt empty, stops the block, and
+§11 records it as unresolved cleanup, which fails the rehearsal. If GitLab rejects the
+group service account, stop: never fall back to a user, administrator or `root` key.
+
 ```sh
 . '<work>/env.sh'
-gid=$(cat "$WORK/group.id")
+gid=$(captured_id "$WORK/group.id") || { echo 'STOP: no verified group receipt'; exit 1; }
+rehearsal_group >/dev/null || { echo 'STOP: cannot prove rehearsal group ownership'; exit 1; }
+for snap in users deploy_keys; do snapshot_ok "$snap" || { echo "STOP: invalid pre-$snap.json"; exit 1; }; done
+run=$(wave0_run_id) || { echo 'STOP: no run identity; run §1 first'; exit 1; }
 # 5.1 The service account: no password, no UI sign-in, Maintainer on the three projects only.
-jq -n '{name: "verJSON mirror (wave 0 rehearsal)"}' \
-| gl -X POST "groups/$gid/service_accounts" -H 'Content-Type: application/json' --input - \
-| jq -er '.id' > "$WORK/sa.id"
-sa=$(cat "$WORK/sa.id")
+sa_name="verJSON mirror (wave 0 rehearsal $run)"
+sa_username="wave0-mirror-$run"
+reserve_receipt "$WORK/sa.id"
+sa=$(jq -n --arg n "$sa_name" --arg u "$sa_username" '{name: $n, username: $u}' \
+  | gl -X POST "groups/$gid/service_accounts" -H 'Content-Type: application/json' --input - \
+  | capture_create_id users '.name == $name and .username == $username' \
+      --arg name "$sa_name" --arg username "$sa_username") \
+  || { echo 'STOP: service account creation outcome unverified; preserve the empty receipt'; exit 1; }
+printf '%s\n' "$sa" > "$WORK/sa.id"
 sa_tokens="groups/$gid/service_accounts/$sa/personal_access_tokens"
 for r in $REPOS; do
   gl -X POST "projects/$(pid "$r")/members" -F user_id="$sa" -F access_level=40 >/dev/null
@@ -560,6 +582,26 @@ for r in $REPOS; do
   ssh-keygen -q -t ed25519 -N '' -C "wave0-mirror-$r" -f "$WORK/$r.key"
   ssh-keygen -q -t ed25519 -N '' -C "wave0-readonly-$r" -f "$WORK/$r.ro.key"
 done
+# key_check: a deploy key response must carry the exact public key and its fingerprint.
+key_check='.title == $t and .can_push == $push and .fingerprint_sha256 == $fp
+  and (.key | split(" ") | .[:2] | join(" ")) == $m'
+# create_key <repo> <write|read-only>: read a create response on stdin, receipt it, then
+# require the key to read back on exactly that repository's project.
+create_key() {
+  local r=$1 kind=$2 file title push receipt fp material id
+  case $kind in
+    write) file=$r.key.pub; title=wave0-mirror-$r; push=true; receipt=$r.key.id ;;
+    *) file=$r.ro.key.pub; title=wave0-readonly-$r; push=false; receipt=$r.ro.key.id ;;
+  esac
+  fp=$(ssh-keygen -E sha256 -lf "$WORK/$file" | awk '{ print $2 }') || return 1
+  material=$(awk 'NR == 1 { print $1 " " $2 }' "$WORK/$file") || return 1
+  id=$(capture_create_id deploy_keys "$key_check" --arg t "$title" --argjson push "$push" \
+    --arg fp "$fp" --arg m "$material") || return 1
+  printf '%s\n' "$id" > "$WORK/$receipt"
+  gl "projects/$(pid "$r")/deploy_keys/$id" | jq -se --argjson id "$id" --arg t "$title" \
+    --argjson push "$push" --arg fp "$fp" --arg m "$material" \
+    "length == 1 and (.[0] | .id == \$id and $key_check)" >/dev/null
+}
 
 # 5.3 Write keys, created as the service account. No glab debug output from here on.
 export GLAB_DEBUG=false GLAB_DEBUG_HTTP=false
@@ -577,27 +619,31 @@ hdr=$(jq -n --arg d '<tomorrow>' '{name: "wave0-deploy-keys", scopes: ["api"], e
 for r in $REPOS; do
   body=$(jq -n --arg t "wave0-mirror-$r" --rawfile k "$WORK/$r.key.pub" \
     '{title: $t, key: ($k | rtrimstr("\n")), can_push: true}')
+  reserve_receipt "$WORK/$r.key.id"
   # The header reaches curl on a pipe from a shell builtin, never in argv or a file.
   printf '%s\n' "$hdr" \
   | curl -q --fail-with-body -sS -H @- -H 'Content-Type: application/json' \
       -X POST --data "$body" "https://$GL_HOST/api/v4/projects/$(pid "$r")/deploy_keys" \
-  | jq -er .id > "$WORK/$r.key.id"
+  | create_key "$r" write \
+    || { echo "STOP: $r write deploy key creation outcome unverified; preserve the empty receipt"; exit 1; }
 done
 revoke_sa_tokens
 trap - EXIT
 
 # 5.4 Read-only keys, for verification (§7) and the negative test (§8.1).
 for r in $REPOS; do
+  reserve_receipt "$WORK/$r.ro.key.id"
   jq -n --arg t "wave0-readonly-$r" --rawfile k "$WORK/$r.ro.key.pub" \
     '{title: $t, key: ($k | rtrimstr("\n")), can_push: false}' \
   | gl -X POST "projects/$(pid "$r")/deploy_keys" -H 'Content-Type: application/json' --input - \
-  | jq -er .id > "$WORK/$r.ro.key.id"
+  | create_key "$r" read-only \
+    || { echo "STOP: $r read-only deploy key creation outcome unverified; preserve the empty receipt"; exit 1; }
 done
 
 # 5.5 Protections, created before the first push. Exact default-branch name only, so no
 #     wildcard can widen it (most-permissive-rule semantics).
 for r in $REPOS; do
-  kid=$(cat "$WORK/$r.key.id"); def=$(cat "$WORK/$r.default")
+  kid=$(captured_id "$WORK/$r.key.id"); def=$(cat "$WORK/$r.default")
   jq -n --arg n "$def" --argjson k "$kid" '{name: $n, push_access_level: 0,
     merge_access_level: 0, allow_force_push: false, allowed_to_push: [{deploy_key_id: $k}]}' \
   | gl -X POST "projects/$(pid "$r")/protected_branches" -H 'Content-Type: application/json' --input - >/dev/null
@@ -610,8 +656,8 @@ done
 
 ```sh
 . '<work>/env.sh'
-gid=$(cat "$WORK/group.id"); sa=$(cat "$WORK/sa.id")
-gl "users/$sa" | jq -e '.is_admin == false' >/dev/null
+gid=$(cat "$WORK/group.id"); sa=$(cat "$WORK/sa.id"); run=$(wave0_run_id)
+gl "users/$sa" | jq -e --arg u "wave0-mirror-$run" '.is_admin == false and .username == $u' >/dev/null
 gl "groups/$gid/service_accounts/$sa/personal_access_tokens" | jq -e '[.[] | select(.active)] | length == 0' >/dev/null \
   || { echo 'STOP: the service account still has an active token'; exit 1; }
 for r in $REPOS; do
@@ -1064,8 +1110,9 @@ if [ -n "$gid" ]; then
   accounts=$(teardown_list "$accounts_path") || stop 'cannot enumerate service accounts'
   [ "$descendants" = '[]' ] || stop 'rehearsal group has descendants'
   confirm_omitted_projects "$projects"
-  jq -e --arg sa "$sa" 'all(.[]; (.id | tostring) == $sa
-    and .name == "verJSON mirror (wave 0 rehearsal)")' <<<"$accounts" >/dev/null \
+  run=$(wave0_run_id) || stop 'missing run identity'
+  jq -e --arg sa "$sa" --arg name "verJSON mirror (wave 0 rehearsal $run)" 'all(.[]; (.id | tostring) == $sa
+    and .name == $name)' <<<"$accounts" >/dev/null \
     || stop 'unrecognized service account'
   if [ "$accounts" = '[]' ]; then confirm_captured_account_absent; fi
   project_ids=() key_routes=() project_names=()
