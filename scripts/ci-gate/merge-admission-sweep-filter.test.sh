@@ -35,13 +35,15 @@ var="FP_$2"
 printf '%s\n' "${!var}"
 FINGERPRINT
 
-# The stub answers the merge-admission check listing of a head from CHECKS_<head>.
+# The stub answers the merge-admission check listing of a head from CHECKS_<head>. It answers
+# only a listing that asks for GitHub's latest check runs by name, the filter the completeness
+# reconciliation is defined against, rather than one that relies on the API's default.
 cat >"$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -uo pipefail
 printf 'gh %s\n' "$*" >>"$CALLS"
 case "$*" in
-  *"repos/"*"/commits/"*"/check-runs?check_name=merge-admission&per_page=100"*)
+  *"repos/"*"/commits/"*"/check-runs?check_name=merge-admission&filter=latest&per_page=100"*)
     path="${*: -1}"; head="${path##*/commits/}"; head="${head%%/*}"
     [ "${FAIL_CHECKS:-}" != "$head" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
     var="CHECKS_$head"
@@ -127,7 +129,8 @@ done <<ROWS
 a changed input~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_B" admitted)")")
 no merge-admission check~$(listing)
 a newer check without a record~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" admitted)")" "$(check 503 "$SHA_A" in_progress '' 'Evaluating.')")
-a newer check on a later page~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" admitted)")") $(listing "$(check 503 "$SHA_A" in_progress '' 'Evaluating.')")
+a newer check on a later page~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" admitted)")" | jq -c '.total_count = 2') $(listing "$(check 503 "$SHA_A" in_progress '' 'Evaluating.')" | jq -c '.total_count = 2')
+a newer check the listing counts but omits~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" admitted)")" | jq -c '.total_count = 2')
 an admitted record on a check still in progress~$(listing "$(check 501 "$SHA_A" in_progress '' "$(record "$FP_A" admitted)")")
 a refused record on a completed check~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" refused)")")
 a refused record on a check GitHub concluded stale~$(listing "$(check 501 "$SHA_A" completed stale "$(record "$FP_A" refused)")")

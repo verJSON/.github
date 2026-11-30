@@ -836,7 +836,10 @@ bound. The replacement compares the inputs themselves.
      any producer is the bound App's, for this head, carrying exactly one well-formed `v1`
      record, in the state the record claims (admitted: completed success; refused: in
      progress). A newer evaluation, one still running, a stale, cancelled, or failed
-     conclusion, or another producer's same-named check supersedes the record;
+     conclusion, or another producer's same-named check supersedes the record. The check is
+     read from the `filter=latest` listing of that name, requested explicitly, and only from
+     a complete one: a listing that collected fewer checks than its `total_count`, or whose
+     page walk failed, is unreadable, because the check left out could be the newest;
    - **(c)** nothing expires before the next sweep. No input of the assertion depends on the
      clock, so the sweep owns the one time-based condition: an evaluation answers for at most
      six hours from its check's start, and the next sweep is counted as late as 45 minutes
