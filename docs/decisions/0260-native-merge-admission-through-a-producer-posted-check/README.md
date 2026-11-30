@@ -828,7 +828,8 @@ bound. The replacement compares the inputs themselves.
    read the digest accounts for (a GraphQL query, a path held in a variable, a new
    endpoint) or reads a pull-request field the digest does not record.
 2. **The scheduled sweep skips a head only when its evaluation still answers.** On a
-   `schedule` run only, the plan job passes its plan through
+   `schedule` run only, and only where skipping is turned on (Decision 5), the plan job
+   passes its plan through
    `scripts/ci-gate/merge-admission-sweep-filter.sh`, which drops a head only when all of
    these hold, and otherwise leaves it to be evaluated exactly as before:
    - **(a)** its inputs, read now, digest to the fingerprint recorded on its check;
@@ -864,6 +865,17 @@ bound. The replacement compares the inputs themselves.
    non-empty plan, and it is the only notice the filter prints (each skipped head is a plain
    log line, because GitHub keeps ten notice annotations per step). The monitor reads the
    plan job's annotations only for a run whose evaluate job never started.
+5. **Skipping is off by default and turned on per repository.** The plan job skips only when
+   the event is `schedule` and the repository variable `MERGE_ADMISSION_SWEEP_SKIP` is
+   exactly the string `true`. The workflow passes `${{ vars.MERGE_ADMISSION_SWEEP_SKIP }}`
+   through `env` unevaluated and compares it in shell, because Actions expression equality
+   ignores case; an unset or empty variable, `false`, `True`, `TRUE`, `1`, `yes`, or a value
+   with surrounding spaces keeps today's full fan-out, and event-driven and manual runs
+   never skip whatever its value. It is turned on at repository level only, starting with
+   this repository, and only once the activation gates below are met there. No
+   organization-level value is set before the canaries are recorded on #2323: an
+   organization value would turn skipping on in every enrolled repository at once and
+   defeat the staged rollout.
 
 ### Consequences
 
@@ -898,8 +910,15 @@ bound. The replacement compares the inputs themselves.
   contains this change (`scripts/gen-merge-admission-caller.sh`); the caller's grants
   already cover the plan job's new read scopes, and nothing else in it changes. This
   repository's own caller calls the local workflow and adopts on merge.
-- **Rollback.** Revert the plan step's filter block; evaluations keep recording, which
-  nothing then reads.
+- **Rollback.** Set the repository's `MERGE_ADMISSION_SWEEP_SKIP` to `false` (or delete
+  it); the next scheduled sweep evaluates every head, and evaluations keep recording, which
+  nothing then reads. Because the called workflow reads the caller repository's variable,
+  this works for a consumer pinned to any contract SHA that contains the switch, without
+  regenerating its caller. A consumer pinned to a contract SHA that contains the filter but
+  not the switch has no switch: it rolls back by regenerating its caller at a later contract
+  SHA (`scripts/gen-merge-admission-caller.sh`), and no consumer should be pinned there,
+  because the filter and the switch land in the same change. Reverting the filter block in
+  this repository rolls back only consumers that re-pin.
 
 ### Rejected alternatives
 

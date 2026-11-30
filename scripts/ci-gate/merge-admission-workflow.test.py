@@ -364,9 +364,11 @@ class ProducerTests(unittest.TestCase):
         )
         self.assertIn('merge-admission-plan.sh "$REPOSITORY" "$EVENT_HEAD"', plan["run"])
 
-    def run_plan_step(self, *, skips: str, filter_body: str) -> tuple[dict, str]:
+    def run_plan_step(self, *, event: str, switch: str, filter_body: str) -> tuple[dict, str]:
         """Runs the plan step's script against stub planner and filter scripts.
 
+        The runner sets GITHUB_EVENT_NAME to EVENT and the step's env passes the repository
+        variable through as SWITCH; `${{ vars.X }}` of an unset variable is the empty string.
         The planner prints two heads; the filter stub runs FILTER_BODY. Returns the step's
         outputs and every invocation the stubs recorded.
         """
@@ -390,27 +392,46 @@ class ProducerTests(unittest.TestCase):
                 "GH_TOKEN": "read-token",
                 "REPOSITORY": "Verjson/example",
                 "EVENT_HEAD": "",
-                "SWEEP_SKIPS_UNCHANGED": skips,
+                "GITHUB_EVENT_NAME": event,
+                "MERGE_ADMISSION_SWEEP_SKIP": switch,
                 "GITHUB_OUTPUT": str(output),
             }
-            subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, check=True, capture_output=True)
+            result = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
             outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
             recorded = calls.read_text(encoding="utf-8") if calls.exists() else ""
         return outputs, recorded
 
-    def test_only_the_scheduled_sweep_skips_unchanged_heads(self):
+    def test_the_skip_switch_reaches_the_step_unevaluated(self):
+        # Actions expression equality ignores case, so the switch is compared in shell, where
+        # only the exact string `true` enables it (ADR 0260, 2026-11-30 amendment, Q3-B).
+        plan = self.step("plan", "Plan the heads this run evaluates")
+        self.assertEqual(plan["env"].get("MERGE_ADMISSION_SWEEP_SKIP"), "${{ vars.MERGE_ADMISSION_SWEEP_SKIP }}")
+
+    def test_only_a_scheduled_sweep_with_the_switch_on_skips_unchanged_heads(self):
         # The event-driven path and a manual dispatch evaluate exactly what they plan; only the
         # schedule, whose inputs nobody else watches, may skip a head that still answers
         # (ADR 0260, 2026-11-30 amendment).
-        plan = self.step("plan", "Plan the heads this run evaluates")
-        self.assertEqual(plan["env"]["SWEEP_SKIPS_UNCHANGED"], "${{ github.event_name == 'schedule' }}")
-        outputs, recorded = self.run_plan_step(skips="false", filter_body="echo '[]'")
-        self.assertNotIn("filter", recorded)
-        self.assertEqual(outputs["count"], "2")
+        for event in ("workflow_run", "workflow_dispatch"):
+            with self.subTest(event=event):
+                outputs, recorded = self.run_plan_step(event=event, switch="true", filter_body="echo '[]'")
+                self.assertNotIn("filter", recorded)
+                self.assertEqual(outputs["count"], "2")
+
+    def test_a_switch_other_than_exactly_true_keeps_the_full_sweep(self):
+        # Skipping is off by default: an unset variable, and every spelling but `true`, leave
+        # today's full fan-out.
+        for switch in ("", "false", "True", "TRUE", "1", "yes", " true", "true "):
+            with self.subTest(switch=switch):
+                outputs, recorded = self.run_plan_step(event="schedule", switch=switch, filter_body="echo '[]'")
+                self.assertNotIn("filter", recorded)
+                self.assertEqual(outputs["count"], "2")
 
     def test_a_scheduled_sweep_evaluates_only_the_heads_the_filter_keeps(self):
         kept = '[{"head_sha":"' + "b" * 40 + '","prs":[8]}]'
-        outputs, recorded = self.run_plan_step(skips="true", filter_body=f"cat >/dev/null; echo '{kept}'")
+        outputs, recorded = self.run_plan_step(
+            event="schedule", switch="true", filter_body=f"cat >/dev/null; echo '{kept}'"
+        )
         self.assertIn("filter Verjson/example", recorded)
         self.assertEqual((outputs["plan"], outputs["count"]), (kept, "1"))
 
@@ -427,7 +448,7 @@ class ProducerTests(unittest.TestCase):
             "cat >/dev/null; exit 0",
         ):
             with self.subTest(body=body):
-                outputs, _ = self.run_plan_step(skips="true", filter_body=body)
+                outputs, _ = self.run_plan_step(event="schedule", switch="true", filter_body=body)
                 self.assertEqual(outputs["count"], "2")
 
     def test_the_planner_can_read_every_input_the_filter_fingerprints(self):

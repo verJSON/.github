@@ -17,11 +17,16 @@ that fingerprint with the verdict on the bound-App
 `merge-admission` check: on the success completion, or, for a gate refusal (exit 3-6), on
 the check it leaves in progress. Event-driven evaluations take and record it too.
 
-On a scheduled run only, the plan job drops a head when its current inputs digest to the
+Skipping is off by default: it applies only where the repository variable
+`MERGE_ADMISSION_SWEEP_SKIP` is exactly `true` (compared case-sensitively in shell; any other
+value, or none, keeps today's full sweep), and setting it to `false` rolls it back at any
+pinned contract that contains the switch. With it on, on a scheduled run only, the plan job
+drops a head when its current inputs digest to the
 recorded fingerprint, its newest `merge-admission` check is that bound-App record in the
 state the record claims, and the evaluation is not within 45 minutes of its six-hour
 ceiling. Any other case, any unreadable input, or a filter that fails evaluates the head
 as before. Event-driven runs and manual dispatches never skip a head, and the required
 check, its fail-closed states, and every trigger are unchanged. A sweep that verifies
-every head unchanged counts as the outage monitor's heartbeat. With N unchanged open heads, a sweep
-now costs one plan job instead of N + 3 jobs (ADR 0260, 2026-11-30 amendment; #2323).
+every head unchanged counts as the outage monitor's heartbeat. Where skipping is on, a sweep
+with N unchanged open heads runs one plan job instead of N + 3 jobs; billed savings are
+claimed only after the 7-day billing comparison on #2323 (ADR 0260, 2026-11-30 amendment).

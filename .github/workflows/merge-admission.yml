@@ -82,16 +82,18 @@ jobs:
           # other completed run (the AI review gate is dispatched on the default branch), the
           # schedule, and a manual dispatch plan a full sweep.
           EVENT_HEAD: ${{ contains(fromJSON('["pull_request","pull_request_target","pull_request_review"]'), github.event.workflow_run.event) && github.event.workflow_run.head_sha || '' }}
-          # Only the scheduled sweep drops a head whose last evaluation still answers for its
-          # unchanged inputs (ADR 0260, 2026-11-30 amendment). Event-driven runs and a manual
-          # dispatch evaluate every head they plan.
-          SWEEP_SKIPS_UNCHANGED: ${{ github.event_name == 'schedule' }}
+          # Only the scheduled sweep may drop a head whose last evaluation still answers for its
+          # unchanged inputs, and only where the repository turned skipping on (ADR 0260,
+          # 2026-11-30 amendment). Event-driven runs and a manual dispatch evaluate every head
+          # they plan. The variable is passed through unevaluated and compared in shell:
+          # Actions expression equality ignores case, so only the exact string `true` enables it.
+          MERGE_ADMISSION_SWEEP_SKIP: ${{ vars.MERGE_ADMISSION_SWEEP_SKIP }}
         run: |
           set -uo pipefail
           plan="$(bash .gate-trust/scripts/ci-gate/merge-admission-plan.sh "$REPOSITORY" "$EVENT_HEAD")" || plan='[]'
           # The filter only shrinks the plan. When it fails, times out, or answers with anything
           # but an array, every planned head is evaluated, as without it.
-          if [ "$SWEEP_SKIPS_UNCHANGED" = true ]; then
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$MERGE_ADMISSION_SWEEP_SKIP" = true ]; then
             # Silence is no answer: jq 1.6 accepts empty input even under -e.
             if kept="$(timeout 180 bash .gate-trust/scripts/ci-gate/merge-admission-sweep-filter.sh "$REPOSITORY" <<<"$plan")" \
               && [ -n "$kept" ] && jq -e 'type == "array"' <<<"$kept" >/dev/null 2>&1; then
