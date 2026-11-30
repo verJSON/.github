@@ -89,11 +89,14 @@ instance, not only the rehearsal group. The conditions are:
 
 - it is the only GitLab credential in the operator environment;
 - its value never appears in a file, log, argument list or persistent configuration
-  beyond `glab`'s own login;
+  beyond `glab`'s own login, which uses the system keyring (`glab auth login
+  --use-keyring`) where the workstation has one, and otherwise a configuration file
+  readable only by the operator;
 - `operator_token_ok` (`env.sh`) passes at §2.1, §3 and §11: the token is active, expires
-  on 2026-12-30, and belongs to `root`;
+  on 2026-12-30, belongs to `root`, and is the exact token §2.1 recorded in `<work>`;
 - teardown revokes it last and proves the revocation (§11, *Revoke the operator token*),
-  and the receipt records it (§12).
+  and the receipt records it (§12). If teardown has not revoked it when the window
+  closes, the owner revokes it in the GitLab UI then and records that on #1264.
 
 **Run every block as a script.** Save it to a file and run it with `bash block.sh`.
 Never paste a block into an interactive shell: its `set -e` would end your session, and
@@ -123,8 +126,11 @@ sourcing `<work>/env.sh` (§1).
       extracting or running any block.
 - [ ] The window does not overlap ADR 0256's nightly quiesce window.
 - [ ] Renovate is held on the three repositories for the whole window, and #1264 records
-      the hold. Renovate pushes and deletes branches on its own schedule; §7 fails on
-      any source change that no sync carried.
+      the hold. The hold must change no ref: remove the three repositories from the
+      Renovate App's repository selection, not commit a configuration change, and put it
+      in place before §2.2 captures `<repo>.pre.refs`. Renovate pushes, rebases and
+      deletes branches on its own schedule; §7 fails on any source change that no sync
+      carried, and §11's readback fails on any change since §2.2.
 - [ ] The instance runs GitLab 18.11 or later (ADR 0258 §2). §2.1 checks it and stops
       otherwise.
 - [ ] `required-reviewers-rehearsal` still exists. If it does not, stop: the owner names
@@ -171,10 +177,21 @@ gl() { glab api --hostname "$GL_HOST" "$@"; }
 # The GitLab credential §0 approved for this window. Wave 0: the owner-accepted existing
 # root token, which expires on this date (ADR 0258 amendment 2026-11-30).
 WAVE0_OPERATOR_TOKEN_EXPIRES='2026-12-30'
+# operator_token_ok [record]: the token glab is using is active, unrevoked, expires on
+# that date and belongs to root. §2.1 passes `record` to keep its token ID in <work>;
+# every later call requires that exact token, so a different credential glab picks up
+# (an environment variable, another login) is refused, never revoked in its place.
 operator_token_ok() {
-  gl personal_access_tokens/self 2>/dev/null | jq -se --arg exp "$WAVE0_OPERATOR_TOKEN_EXPIRES" '
-    length == 1 and (.[0] | .active == true and .revoked == false and .expires_at == $exp)' >/dev/null \
-    && gl user 2>/dev/null | jq -se 'length == 1 and (.[0] | .is_admin == true and .username == "root")' >/dev/null
+  local id
+  id=$(gl personal_access_tokens/self 2>/dev/null | jq -ser --arg exp "$WAVE0_OPERATOR_TOKEN_EXPIRES" '
+    if length == 1 and (.[0] | .active == true and .revoked == false and .expires_at == $exp
+      and (.id | type == "number" and . > 0 and . == floor))
+    then .[0].id else error("unapproved token") end' 2>/dev/null) || return 1
+  if [ "${1-}" = record ] && [ ! -e "$WORK/operator.token.id" ]; then
+    printf '%s\n' "$id" > "$WORK/operator.token.id" || return 1
+  fi
+  [ "$(cat "$WORK/operator.token.id" 2>/dev/null)" = "$id" ] || return 1
+  gl user 2>/dev/null | jq -se 'length == 1 and (.[0] | .is_admin == true and .username == "root")' >/dev/null
 }
 pid() { cat "$WORK/$1.project.id"; }
 # gl_get <path>: print the body. Exit 0 if found, 4 only on HTTP 404, 1 on anything else.
@@ -313,7 +330,7 @@ use_source_writer() {
 # be read completely.
 wave0_lfs_free() {
   local git_dir=$1 attributes blobs oid n; shift
-  attributes=$(git -C "$git_dir" log -m --no-renames --format= --raw --no-abbrev "$@" \
+  attributes=$(git -C "$git_dir" log -m --full-history --no-renames --format= --raw --no-abbrev "$@" \
     -- ':(glob)**/.gitattributes' | awk '$4 !~ /^0+$/ { print $4 }' | LC_ALL=C sort -u) || return 1
   blobs=$(git -C "$git_dir" rev-list --objects "$@" | cut -d' ' -f1 \
     | git -C "$git_dir" cat-file --batch-check='%(objecttype) %(objectsize) %(objectname)' \
@@ -422,7 +439,7 @@ wave0_privileged_mfa() {
   done
 }
 wave0_privileged_mfa || fail=1
-operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; fail=1; }
+operator_token_ok record || { echo 'STOP: the GitLab credential is not the one §0 approved'; fail=1; }
 gl --paginate 'groups?per_page=100&all_available=true' | jq -s -e --arg g "$GL_GROUP" \
   'add | all(.[]; .full_path != $g)' >/dev/null || { echo "STOP: $GL_GROUP already exists"; fail=1; }
 # Visibility: no GitLab project may be more visible than its GitHub repository.
@@ -494,8 +511,9 @@ wave0_source_preflight() {
     && jq -e '.id | type == "number" and . > 0 and . == floor' <<<"$meta" >/dev/null \
     || { echo "STOP: cannot read $r"; return 1; }
   jq -r '[.full_name, .visibility, .archived, .default_branch] | @tsv' <<<"$meta"
-  jq -r .default_branch <<<"$meta" > "$WORK/$r.default"
-  jq -r .id <<<"$meta" > "$WORK/$r.github.id"
+  # The caller's `|| fail=1` suspends set -e in here, so every write checks itself.
+  jq -er .default_branch <<<"$meta" > "$WORK/$r.default" || { echo "STOP: cannot record $r"; return 1; }
+  jq -er .id <<<"$meta" > "$WORK/$r.github.id" || { echo "STOP: cannot record $r"; return 1; }
   [ "$(jq -r .archived <<<"$meta")" = false ] || { echo "STOP: $r archived"; fail=1; }
   none 'webhooks' 'Webhooks: read' "repos/$GH_ORG/$r/hooks" length || fail=1
   none 'Actions secrets' 'Secrets: read' "repos/$GH_ORG/$r/actions/secrets" .total_count || fail=1
@@ -507,8 +525,8 @@ wave0_source_preflight() {
     echo "STOP: cannot list packages linked to $r; gh needs a classic token with read:packages"; fail=1
   fi
   git_dir="$WORK/$r.preflight.git"
-  rm -rf "$git_dir" && git init --bare -q "$git_dir"
-  git -C "$git_dir" fetch -q --no-tags "https://github.com/$GH_ORG/$r.git" \
+  rm -rf "$git_dir" && git init --bare -q "$git_dir" \
+    && git -C "$git_dir" fetch -q --no-tags "https://github.com/$GH_ORG/$r.git" \
     '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 2>/dev/null \
     && git -C "$git_dir" rev-parse -q --verify "refs/heads/$(cat "$WORK/$r.default")" >/dev/null \
     || { echo "STOP: cannot fetch the full history of $r"; return 1; }
@@ -764,11 +782,14 @@ git -C "$bare" fetch -q --prune --no-tags "$gl_url" \
   '+refs/heads/*:refs/gitlab/heads/*' '+refs/tags/*:refs/gitlab/tags/*'
 # Policy: tags never move or disappear; the default branch only fast-forwards.
 fail=0
+# Listed first, so a failed listing stops under set -e instead of passing the check.
+gitlab_tags=$(git -C "$bare" for-each-ref --format='%(objectname) %(refname)' refs/gitlab/tags/)
 while read -r oid ref; do
+  [ -n "$ref" ] || continue
   t=${ref#refs/gitlab/tags/}
   now=$(git -C "$bare" rev-parse -q --verify "refs/incoming/tags/$t" || true)
   [ "$now" = "$oid" ] || { echo "REFUSE $r: tag $t moved or was deleted on GitHub" >&2; fail=1; }
-done < <(git -C "$bare" for-each-ref --format='%(objectname) %(refname)' refs/gitlab/tags/)
+done <<<"$gitlab_tags"
 new=$(git -C "$bare" rev-parse -q --verify "refs/incoming/heads/$def") \
   || { echo "REFUSE $r: default branch $def is missing on GitHub" >&2; exit 3; }
 old=$(git -C "$bare" rev-parse -q --verify "refs/gitlab/heads/$def" || true)
@@ -786,18 +807,19 @@ esac
 # One atomic push: branch updates, explicit branch deletions and new tags succeed or fail
 # together, so a refused tag leaves every GitLab ref as it was. Tags are never forced or
 # pruned; the checks above already refused any that moved or disappeared.
-incoming_heads=$(git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' refs/incoming/heads/)
-gitlab_heads=$(git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' refs/gitlab/heads/)
-incoming_tags=$(git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' refs/incoming/tags/)
+# Deletions and new tags are set differences of the two name lists, never inferred from
+# a failed lookup.
+names() { git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' "$1" | LC_ALL=C sort; }
+incoming_heads=$(names refs/incoming/heads/)
+gitlab_heads=$(names refs/gitlab/heads/)
+incoming_tags=$(names refs/incoming/tags/)
+gitlab_tag_names=$(names refs/gitlab/tags/)
+deleted_heads=$(LC_ALL=C comm -13 <(printf '%s\n' "$incoming_heads") <(printf '%s\n' "$gitlab_heads"))
+new_tags=$(LC_ALL=C comm -23 <(printf '%s\n' "$incoming_tags") <(printf '%s\n' "$gitlab_tag_names"))
 specs=()
 for b in $incoming_heads; do specs+=("+refs/incoming/heads/$b:refs/heads/$b"); done
-for b in $gitlab_heads; do
-  git -C "$bare" rev-parse -q --verify "refs/incoming/heads/$b" >/dev/null || specs+=(":refs/heads/$b")
-done
-for t in $incoming_tags; do
-  git -C "$bare" rev-parse -q --verify "refs/gitlab/tags/$t" >/dev/null \
-    || specs+=("refs/incoming/tags/$t:refs/tags/$t")
-done
+for b in $deleted_heads; do specs+=(":refs/heads/$b"); done
+for t in $new_tags; do specs+=("refs/incoming/tags/$t:refs/tags/$t"); done
 git -C "$bare" push -q --atomic "$gl_url" "${specs[@]}"
 # The ref map this sync pushed, in ls-remote form. verify.sh compares both forges with it.
 git -C "$bare" for-each-ref refs/incoming/ --format='%(objectname)%09%(refname)%(if)%(*objectname)%(then)%0a%(*objectname)%09%(refname)^{}%(end)' \

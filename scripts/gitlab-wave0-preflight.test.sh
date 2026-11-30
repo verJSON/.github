@@ -37,6 +37,13 @@ fixture_source() {
       git -C "$work" add media && git -C "$work" commit -q -m 'track media in lfs'
       git -C "$work" tag v0 && git -C "$work" rm -q -r media && git -C "$work" commit -q -m 'drop'
       git -C "$work" switch -q main && git -C "$work" branch -q -D side ;;
+    merged-attributes)
+      mkdir -p "$work/media"
+      printf '*.png filter=lfs diff=lfs merge=lfs -text\n' > "$work/media/.gitattributes"
+      git -C "$work" add media && git -C "$work" commit -q -m 'track media in lfs'
+      git -C "$work" rm -q -r media && git -C "$work" commit -q -m 'drop'
+      git -C "$work" switch -q main && git -C "$work" merge -q --no-ff -m merge side
+      git -C "$work" branch -q -D side ;;
     *) printf 'side\n' > "$work/side.txt"; git -C "$work" add side.txt && git -C "$work" commit -q -m side ;;
   esac
   git clone -q --bare "$work" "$scratch/github/$1.git"
@@ -45,7 +52,9 @@ fixture_source() {
 gh() {
   [[ $1 == api ]] || return 99
   case "$*" in
-    "api repos/fixture/$repo") echo '{"id":7,"full_name":"fixture/x","visibility":"private","archived":false,"default_branch":"main"}' ;;
+    "api repos/fixture/$repo")
+      if [[ $scenario == unreadable-repo ]]; then return 1; fi
+      echo '{"id":7,"full_name":"fixture/x","visibility":"private","archived":false,"default_branch":"main"}' ;;
     "api repos/fixture/$repo/hooks --jq length") echo 0 ;;
     "api repos/fixture/$repo/actions/secrets --jq .total_count"|"api repos/fixture/$repo/environments --jq .total_count") echo 0 ;;
     "api repos/fixture/$repo/releases?per_page=100 --jq length")
@@ -64,7 +73,7 @@ gh() {
 
 WORK=$scratch/work
 mkdir "$WORK"
-for scenario in clean historical-pointer nested-attributes; do fixture_source "$scenario" "$scenario"; done
+for scenario in clean historical-pointer nested-attributes merged-attributes; do fixture_source "$scenario" "$scenario"; done
 repo=clean scenario=clean
 wave0_source_preflight clean >/dev/null
 [[ $(cat "$WORK/clean.default") == main && $(cat "$WORK/clean.github.id") == 7 ]]
@@ -78,8 +87,9 @@ expect_stop() {
   grep -qxF "STOP: $1" <<<"$output" || { echo "Wrong reason for $repo ($scenario): $output" >&2; exit 1; }
 }
 repo=clean
-for scenario in release unreadable-releases linked-package unreadable-packages malformed-packages; do
+for scenario in unreadable-repo release unreadable-releases linked-package unreadable-packages malformed-packages; do
   case $scenario in
+    unreadable-repo) expect_stop 'cannot read clean' ;;
     release) expect_stop 'clean has 1 releases' ;;
     unreadable-releases) expect_stop 'cannot list releases of clean; gh needs Contents: read (or admin)' ;;
     linked-package) expect_stop 'clean has 1 linked packages' ;;
@@ -87,9 +97,20 @@ for scenario in release unreadable-releases linked-package unreadable-packages m
   esac
 done
 scenario=clean
-for repo in historical-pointer nested-attributes; do
+for repo in historical-pointer nested-attributes merged-attributes; do
   expect_stop "$repo uses Git LFS in history reachable from a branch or tag"
 done
 repo=absent
 expect_stop 'cannot fetch the full history of absent'
+# A history with a missing object is unreadable, never LFS-free.
+broken=$scratch/broken.git
+git clone -q --bare "$scratch/github/clean.git" "$broken"
+git -C "$broken" repack -q -a -d
+mv "$broken"/objects/pack/*.pack "$scratch/broken.pack"
+rm "$broken"/objects/pack/*
+git -C "$broken" unpack-objects -q < "$scratch/broken.pack"
+blob=$(git -C "$broken" rev-parse HEAD:README.md)
+rm "$broken/objects/${blob:0:2}/${blob:2}"
+rc=0; wave0_lfs_free "$broken" --all 2>/dev/null || rc=$?
+[[ $rc == 1 ]] || { echo "Missing object read as rc=$rc" >&2; exit 1; }
 printf 'Wave 0 source preflight tests passed\n'

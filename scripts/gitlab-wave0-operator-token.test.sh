@@ -11,14 +11,16 @@ awk '/^\*\*Revoke the operator token\*\*/{section=1} section && /^\x60\x60\x60sh
   "$runbook" > "$scratch/revoke-body"
 [[ -s $scratch/revoke-body ]]
 {
-  printf '%s\n' 'set -euo pipefail' 'WORK=$1 scenario=$2'
   sed -n "/^WAVE0_OPERATOR_TOKEN_EXPIRES='[0-9-]*'$/p; /^operator_token_ok() {$/,/^}$/p" "$runbook"
   cat <<'FAKE'
 gl() {
   case "$*" in
     user)
-      if [[ $scenario == other-user ]]; then echo '{"is_admin":true,"username":"someone"}'
-      else echo '{"is_admin":true,"username":"root"}'; fi ;;
+      case $scenario in
+        other-user) echo '{"is_admin":true,"username":"someone"}' ;;
+        not-admin) echo '{"is_admin":false,"username":"root"}' ;;
+        *) echo '{"is_admin":true,"username":"root"}' ;;
+      esac ;;
     personal_access_tokens/self)
       if [[ -e $WORK/revoked ]]; then
         case $scenario in
@@ -28,8 +30,10 @@ gl() {
         return 1
       fi
       case $scenario in
-        other-token) echo '{"active":true,"revoked":false,"expires_at":"2026-12-31","scopes":["api"]}' ;;
-        *) echo '{"active":true,"revoked":false,"expires_at":"2026-12-30","scopes":["api","sudo"]}' ;;
+        other-token) echo '{"id":41,"active":true,"revoked":false,"expires_at":"2026-12-31"}' ;;
+        different-token) echo '{"id":42,"active":true,"revoked":false,"expires_at":"2026-12-30"}' ;;
+        inactive) echo '{"id":41,"active":false,"revoked":false,"expires_at":"2026-12-30"}' ;;
+        *) echo '{"id":41,"active":true,"revoked":false,"expires_at":"2026-12-30"}' ;;
       esac ;;
     '-X DELETE personal_access_tokens/self')
       printf 'DELETE\n' >> "$WORK/writes"
@@ -38,17 +42,29 @@ gl() {
   esac
 }
 FAKE
-  cat "$scratch/revoke-body"
-} > "$scratch/revoke"
-grep -q '^operator_token_ok() {$' "$scratch/revoke"
+} > "$scratch/lib"
+printf '%s\n' 'set -euo pipefail' 'WORK=$1 scenario=$2' ". '$scratch/lib'" > "$scratch/revoke"
+cat "$scratch/revoke-body" >> "$scratch/revoke"
+grep -q '^operator_token_ok() {$' "$scratch/lib"
 
-for scenario in accepted other-token other-user ignored unreachable; do
+# §2.1 records the approved token's ID once; a later different token is refused.
+work=$scratch/record; mkdir "$work"
+WORK=$work scenario=accepted bash -c ". '$scratch/lib'; operator_token_ok record"
+[[ $(cat "$work/operator.token.id") == 41 ]]
+if WORK=$work scenario=different-token bash -c ". '$scratch/lib'; operator_token_ok record"; then exit 1; fi
+[[ $(cat "$work/operator.token.id") == 41 ]]
+if WORK=$scratch/unrecorded scenario=accepted bash -c ". '$scratch/lib'; operator_token_ok"; then
+  echo 'A token check passed with no §2.1 record' >&2; exit 1
+fi
+
+for scenario in accepted other-token different-token inactive other-user not-admin ignored unreachable; do
   work=$scratch/$scenario; mkdir "$work"
+  printf '41\n' > "$work/operator.token.id"
   rc=0; output=$(bash "$scratch/revoke" "$work" "$scenario" 2>&1) || rc=$?
   case $scenario in
     accepted)
       [[ $rc == 0 && $output == *'REVOKED: the operator token (GitLab answers HTTP 401)'* ]] ;;
-    other-token|other-user)
+    other-token|different-token|inactive|other-user|not-admin)
       [[ $rc != 0 && $output == *'STOP: the GitLab credential is not the one §0 approved'* && ! -e $work/writes ]] ;;
     *)
       [[ $rc != 0 && $output == *'FAIL: the operator token still answers or its state is unknown'* ]] ;;
