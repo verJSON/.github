@@ -16,6 +16,11 @@ of the mirror service account and deploy keys are receipted and identity-bound;
 compares against; and the owner's acceptance of the existing operator token is
 recorded as a deviation with revocation at teardown.
 
-Slate digest `911c101f02d112fb0d32cba6e2b3a782bc60d3669fbadd4800314f11574130d0`;
-one verified counted model, so no multi-model independence. No rehearsal step or
+The follow-up board on this change accepted any ref-neutral Renovate hold that #1264
+records, moved the removal of the operator workspace after the token revocation and
+the receipt, and made a deploy-key receipt write that fails stop §5.
+
+Slate digests `911c101f02d112fb0d32cba6e2b3a782bc60d3669fbadd4800314f11574130d0`
+and `6888e97feed89c1c84f28c5e6407c55ffa59c5df885b362befff0a491bc479bd`; each board
+had one verified counted model, so no multi-model independence. No rehearsal step or
 GitLab write was run. Part of #1264.

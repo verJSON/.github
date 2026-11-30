@@ -55,6 +55,8 @@ curl() {
   local header body=''
   read -r header
   [[ $header == 'PRIVATE-TOKEN: fixture-token' && -e $WORK/token-active ]] || return 1
+  # The key is created, but its receipt can no longer be written.
+  if [[ $scenario == receipt-unwritable ]]; then rm "$WORK/demo.key.id"; mkdir "$WORK/demo.key.id"; fi
   while (($#)); do case $1 in --data) body=$2; shift 2 ;; *) shift ;; esac; done
   log 'POST write key'
   key_response "$body" 61
@@ -83,7 +85,7 @@ bash "$scratch/fake" "$work" accepted 2>/dev/null
 [[ ! -e $work/token-active ]]
 grep -qx 'POST protected_tags' "$work/writes"
 
-for scenario in other-credential sa-rejected sa-wrong-identity retry wrong-fingerprint wrong-project; do
+for scenario in other-credential sa-rejected sa-wrong-identity retry wrong-fingerprint wrong-project receipt-unwritable; do
   work=$(arrange "$scenario")
   if [[ $scenario == retry ]]; then printf '9\n' > "$work/sa.id"; fi
   if output=$(bash "$scratch/fake" "$work" "$scenario" 2>&1); then
@@ -97,6 +99,10 @@ for scenario in other-credential sa-rejected sa-wrong-identity retry wrong-finge
       [[ -f $work/sa.id && ! -s $work/sa.id && $(cat "$work/writes") == 'POST service_accounts' ]] ;;
     retry)
       [[ $output == *'STOP: existing or unwritable create receipt'* && ! -e $work/writes ]] ;;
+    receipt-unwritable)
+      # A key whose receipt was not written stops §5 before anything depends on it.
+      [[ $output == *'STOP: demo write deploy key creation outcome unverified'* && ! -e $work/token-active ]]
+      if grep -q -e 'read-only key' -e 'protected_' "$work/writes"; then exit 1; fi ;;
     *)
       [[ $output == *'STOP: demo write deploy key creation outcome unverified'* && ! -e $work/token-active ]]
       # An unmatched response stays unidentified; an identified key that does not read

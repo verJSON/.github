@@ -88,4 +88,20 @@ unguarded=$(awk '
 [[ -z $unguarded ]] || { echo "GitLab write blocks without a stopping operator_token_ok, starting at lines: $unguarded" >&2; exit 1; }
 [[ $(grep -c '^operator_token_ok record || ' "$runbook") == 1 ]] \
   || { echo '§2.1 must record the operator token exactly once' >&2; exit 1; }
+# The revoke block sources <work>/env.sh and the receipt reads <work>, so every removal of
+# the workspace itself comes after the revoke block, with no runbook block after it
+# (ARB D-ORD). Any rm flag spelling, `--`, a trailing slash and `find -delete` count.
+work_ref="['\"]?(<work>|\\\$WORK|\\\$\{WORK\})[/'\"]*"
+removals=$(grep -nE \
+  -e "(^|[^[:alnum:]_-])rm( +-[-a-zA-Z]*)* +$work_ref([^/[:alnum:]_'\"]|$)" \
+  -e "(^|[^[:alnum:]_-])find +$work_ref([^/[:alnum:]_'\"].*)? -delete([^[:alnum:]_]|$)" \
+  "$runbook" | cut -d: -f1)
+[[ -n $removals ]] || { echo 'The runbook never removes <work>' >&2; exit 1; }
+revoke=$(grep -n '^\*\*Revoke the operator token\*\*' "$runbook" | cut -d: -f1)
+last_block=$(grep -n '^```' "$runbook" | tail -n 1 | cut -d: -f1)
+[[ $revoke =~ ^[0-9]+$ ]] || { echo 'No single revoke block heading' >&2; exit 1; }
+for line in $removals; do
+  ((line > revoke && line > last_block)) \
+    || { echo "<work> is removed at line $line, before the revoke block or a later runbook block" >&2; exit 1; }
+done
 printf 'Wave 0 operator token tests passed\n'

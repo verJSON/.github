@@ -128,11 +128,14 @@ sourcing `<work>/env.sh` (§1).
       extracting or running any block.
 - [ ] The window does not overlap ADR 0256's nightly quiesce window.
 - [ ] Renovate is held on the three repositories for the whole window, and #1264 records
-      the hold. The hold must change no ref: remove the three repositories from the
-      Renovate App's repository selection, not commit a configuration change, and put it
-      in place before §2.2 captures `<repo>.pre.refs`. Renovate pushes, rebases and
-      deletes branches on its own schedule; §7 fails on any source change that no sync
-      carried, and §11's readback fails on any change since §2.2.
+      the hold. Any hold that changes no ref qualifies: for example, turning off
+      Dependency Updates for the three repositories in the Mend Renovate portal (the
+      hold #1264 records for this window), or
+      removing them from the Renovate App's repository selection. A committed
+      configuration change does not qualify. Put the hold in place before §2.2 captures
+      `<repo>.pre.refs`. Renovate pushes, rebases and deletes branches on its own
+      schedule; §7 fails on any source change that no sync carried, and §11's readback
+      fails on any change since §2.2.
 - [ ] The instance runs GitLab 18.11 or later (ADR 0258 §2). §2.1 checks it and stops
       otherwise.
 - [ ] `required-reviewers-rehearsal` still exists. If it does not, stop: the owner names
@@ -678,7 +681,7 @@ create_key() {
   material=$(awk 'NR == 1 { print $1 " " $2 }' "$WORK/$file") || return 1
   id=$(capture_create_id deploy_keys "$key_check" --arg t "$title" --argjson push "$push" \
     --arg fp "$fp" --arg m "$material") || return 1
-  printf '%s\n' "$id" > "$WORK/$receipt"
+  printf '%s\n' "$id" > "$WORK/$receipt" || return 1
   gl "projects/$(pid "$r")/deploy_keys/$id" | jq -se --argjson id "$id" --arg t "$title" \
     --argjson push "$push" --arg fp "$fp" --arg m "$material" \
     "length == 1 and (.[0] | .id == \$id and $key_check)" >/dev/null
@@ -1321,11 +1324,9 @@ After teardown, by hand:
     approved writer profile and fixture ID. Leave unrecorded, empty or changed
     refs alone and report their state;
   - put the CI-leg repository's Actions setting back to its preflight state.
-- Remove the local material:
-  `find '<work>' -type f -name '*.key' -exec shred -u {} +`, then `rm -rf '<work>'`.
-  Do this only after the readback below has passed. `shred` is best effort: it cannot
-  guarantee erasure on journaling or copy-on-write filesystems, or under WSL, which is
-  why `<work>` should be memory-backed. The keys are revoked on GitLab either way.
+
+Keep `<work>` until the end of §12: the readback and the operator token revocation below
+both source `<work>/env.sh`.
 
 **Read back** (read-only). Run it before removing `<work>`.
 
@@ -1386,10 +1387,11 @@ GitLab deletes users in a background job. If only the service account still show
 Teardown does not remove the rehearsal projects from backups already taken. Under
 ADR 0256 they persist for up to 400 days (ADR 0258 §8).
 
-**Revoke the operator token** (owner-accepted deviation, ARB Q5-A). Run it last: after
-the readback above has passed, and after every other GitLab read this window needs. It
-also runs when the rehearsal stopped, once teardown is done or recorded as unresolved.
-From then on, no GitLab call in this plan works.
+**Revoke the operator token** (owner-accepted deviation, ARB Q5-A). Run it as the
+last GitLab call: after the readback above has passed, and after every other GitLab read
+this window needs. It also runs when the rehearsal stopped, once teardown is done or
+recorded as unresolved. From then on, no GitLab call in this plan works. Only a by-hand
+revocation it asks for, the §12 receipt, and the removal of `<work>` follow it.
 
 ```sh
 . '<work>/env.sh'
@@ -1427,3 +1429,12 @@ Teardown readback (§11): <pass | fail | unresolved cleanup: list>
 Operator token: <revoked, HTTP 401 verified | not revoked: reason>   Credential: <owner-accepted existing root token (Q5-A deviation) | per-phase tokens>
 Deviations from this plan: <none | list>
 ```
+
+**Remove the local material** (the last step, by hand). Do it only after the revoke block
+in §11 has run, any revocation it asked for by hand is done, and the receipt above,
+with its operator token line, is posted on #1264. Until then the workspace is still
+needed: the revoke block sources `<work>/env.sh`, and the receipt reads its results from
+`<work>`. Then run `find '<work>' -type f -name '*.key' -exec shred -u {} +`, then
+`rm -rf '<work>'`. `shred` is best effort: it cannot guarantee erasure on journaling or
+copy-on-write filesystems, or under WSL, which is why `<work>` should be memory-backed.
+The keys are revoked on GitLab either way.
