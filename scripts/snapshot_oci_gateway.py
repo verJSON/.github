@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager, suppress
 from hashlib import sha256
 import hmac
 from http.client import HTTPConnection, HTTPException
@@ -13,11 +13,12 @@ from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import re
+from socket import SHUT_RDWR, socket
 import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryFile
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore, Thread, Timer
 import time
 from typing import BinaryIO
 
@@ -34,6 +35,8 @@ MAX_OBJECT = 65536
 MAX_LAYER_BYTES = 2 * 1024**3
 MAX_IMAGE_BYTES = 4 * 1024**3
 ORIGIN_READ_SECONDS = 120
+ORIGIN_IDLE_SECONDS = 5
+ORIGIN_DEADLINE_MESSAGE = "Nexus object verification exceeded its deadline"
 CLIENT_SEND_SECONDS = 120
 BLOB_TRANSFERS = 4
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
@@ -56,10 +59,23 @@ def accepts_manifest(accept: str) -> bool:
     return next((qualities[key] > 0 for key in (MANIFEST, "application/*", "*/*") if key in qualities), False)
 
 
+def _origin_remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise PublicationHeld(ORIGIN_DEADLINE_MESSAGE)
+    return remaining
+
+
+def _interrupt_origin(connected: socket) -> None:
+    with suppress(OSError):
+        connected.shutdown(SHUT_RDWR)
+
+
 class NexusImage:
     def __init__(self, host: str, port: int, repository: str, digest: str, authorization: str, *,
                  max_layer_bytes: int = 0, max_image_bytes: int = 0) -> None:
-        if (not IPv4Address(host).is_private or type(port) is not int or not 1 <= port <= 65535
+        if (not isinstance(host, str) or not IPv4Address(host).is_private
+                or type(port) is not int or not 1 <= port <= 65535
                 or not REPOSITORY.fullmatch(repository) or not DIGEST.fullmatch(digest)):
             raise ValueError("invalid isolated Nexus image route")
         if (type(max_layer_bytes) is not int or not 0 <= max_layer_bytes <= MAX_LAYER_BYTES
@@ -75,39 +91,54 @@ class NexusImage:
 
     def _download(self, resource: str, digest: str, media_type: str, limit: int,
                   target: BinaryIO | None, deadline: float) -> int:
-        connection = HTTPConnection(self.host, self.port, timeout=5)
+        connect_timeout = min(ORIGIN_IDLE_SECONDS, _origin_remaining(deadline))
         checksum = sha256()
         size = 0
         try:
-            connection.request("GET", f"{self.path}/{resource}/{digest}", headers={
-                "Authorization": self.authorization, "Accept": media_type,
-            })
-            response = connection.getresponse()
-            if response.status != 200 or response.getheader("Docker-Content-Digest") != digest:
-                raise PublicationHeld("Nexus object is unavailable at the authorized digest")
-            if resource == "manifests" and response.getheader("Content-Type", "").split(";")[0] != media_type:
-                raise PublicationHeld("Nexus returned an unexpected manifest type")
-            while time.monotonic() < deadline:
-                chunk = response.read1(min(MAX_OBJECT, limit - size + 1))
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > limit:
-                    raise PublicationHeld("Nexus object exceeds its authorized size")
-                checksum.update(chunk)
-                if target is not None:
-                    target.write(chunk)
+            with closing(HTTPConnection(self.host, self.port, timeout=connect_timeout)) as connection, ExitStack() as exchange:
+                connection.connect()
+                connected = connection.sock
+                if connected is None:
+                    raise PublicationHeld("Nexus origin socket is unavailable")
+                # HTTPConnection can detach this socket while a response still reads from it.
+                watchdog = Timer(_origin_remaining(deadline), _interrupt_origin, (connected,))
+                watchdog.daemon = True
+                exchange.callback(watchdog.cancel)
+                watchdog.start()
+
+                connected.settimeout(min(ORIGIN_IDLE_SECONDS, _origin_remaining(deadline)))
+                connection.request("GET", f"{self.path}/{resource}/{digest}", headers={
+                    "Authorization": self.authorization, "Accept": media_type,
+                })
+                connected.settimeout(min(ORIGIN_IDLE_SECONDS, _origin_remaining(deadline)))
+                response = exchange.enter_context(closing(connection.getresponse()))
+                if response.status != 200 or response.getheader("Docker-Content-Digest") != digest:
+                    raise PublicationHeld("Nexus object is unavailable at the authorized digest")
+                if resource == "manifests" and response.getheader("Content-Type", "").split(";")[0] != media_type:
+                    raise PublicationHeld("Nexus returned an unexpected manifest type")
+                while True:
+                    connected.settimeout(min(ORIGIN_IDLE_SECONDS, _origin_remaining(deadline)))
+                    chunk = response.read1(min(MAX_OBJECT, limit - size + 1))
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > limit:
+                        raise PublicationHeld("Nexus object exceeds its authorized size")
+                    checksum.update(chunk)
+                    if target is not None:
+                        target.write(chunk)
+                _origin_remaining(deadline)
+        except (OSError, HTTPException) as error:
             if time.monotonic() >= deadline:
-                raise PublicationHeld("Nexus object verification exceeded its deadline")
-        finally:
-            connection.close()
+                raise PublicationHeld(ORIGIN_DEADLINE_MESSAGE) from error
+            raise
         if "sha256:" + checksum.hexdigest() != digest:
             raise PublicationHeld("Nexus object bytes differ from the authorized digest")
         return size
 
-    def _get(self, resource: str, digest: str, media_type: str) -> bytes:
+    def _get(self, resource: str, digest: str, media_type: str, deadline: float) -> bytes:
         with BytesIO() as body:
-            self._download(resource, digest, media_type, MAX_OBJECT, body, time.monotonic() + ORIGIN_READ_SECONDS)
+            self._download(resource, digest, media_type, MAX_OBJECT, body, deadline)
             return body.getvalue()
 
     @staticmethod
@@ -119,8 +150,10 @@ class NexusImage:
             raise PublicationHeld("Nexus manifest has an unauthorized OCI descriptor")
         return value["digest"], value["size"]
 
-    def manifest(self) -> tuple[bytes, dict[str, int]]:
-        body = self._get("manifests", self.digest, MANIFEST)
+    def manifest(self, *, deadline: float | None = None) -> tuple[bytes, dict[str, int]]:
+        if deadline is None:
+            deadline = time.monotonic() + ORIGIN_READ_SECONDS
+        body = self._get("manifests", self.digest, MANIFEST, deadline)
         data = decode_receipt_json(body, max_bytes=MAX_OBJECT)
         if (not isinstance(data, dict) or type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 2
                 or data.get("mediaType") != MANIFEST or not isinstance(data.get("layers"), list)
@@ -144,14 +177,14 @@ class NexusImage:
             raise PublicationHeld("Nexus blob size differs from the authorized manifest")
 
     @contextmanager
-    def blob(self, digest: str, size: int, *, include_body: bool) -> Iterator[BinaryIO | None]:
+    def blob(self, digest: str, size: int, *, include_body: bool, deadline: float) -> Iterator[BinaryIO | None]:
         if not self.blob_slots.acquire(blocking=False):
             raise PublicationHeld("Nexus blob transfer capacity reached")
         try:
             # Keep the request slot through delivery to bound aggregate temporary disk use.
             with ExitStack() as files:
                 body = files.enter_context(TemporaryFile()) if include_body else None
-                self._verify_blob(digest, size, body, time.monotonic() + ORIGIN_READ_SECONDS)
+                self._verify_blob(digest, size, body, deadline)
                 if body is not None:
                     body.seek(0)
                 yield body
@@ -162,8 +195,8 @@ class NexusImage:
         if not self.blob_slots.acquire(blocking=False):
             raise PublicationHeld("Nexus blob transfer capacity reached")
         try:
-            _, descriptors = self.manifest()
             deadline = time.monotonic() + ORIGIN_READ_SECONDS
+            _, descriptors = self.manifest(deadline=deadline)
             for digest, size in descriptors.items():
                 self._verify_blob(digest, size, None, deadline)
         except HTTPException as error:
@@ -204,12 +237,13 @@ class OCIReader:
             raise PublicationHeld("committed subject differs from the protected route")
         if resource == "manifests" and accept is not None and not accepts_manifest(accept):
             raise LookupError("OCI manifest type is unacceptable")
-        body, descriptors = self.origin.manifest()
+        deadline = time.monotonic() + ORIGIN_READ_SECONDS
+        body, descriptors = self.origin.manifest(deadline=deadline)
         if resource == "manifests":
             with BytesIO(body) as stream:
                 yield len(body), MANIFEST, self.origin.digest, stream if include_body else None
         elif reference in descriptors:
-            with self.origin.blob(reference, descriptors[reference], include_body=include_body) as stream:
+            with self.origin.blob(reference, descriptors[reference], include_body=include_body, deadline=deadline) as stream:
                 yield descriptors[reference], "application/octet-stream", reference, stream
         else:
             yield None

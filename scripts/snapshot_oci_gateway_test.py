@@ -3,11 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
-from http.client import HTTPConnection, HTTPMessage
+from http.client import HTTPConnection, HTTPMessage, RemoteDisconnected
 from http.server import ThreadingHTTPServer
 from io import BytesIO
 import json
 from pathlib import Path
+from socket import SHUT_RDWR
 import sqlite3
 import tempfile
 from threading import Thread
@@ -17,7 +18,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from snapshot_handoff import VerifiedSnapshotHandoff
-from snapshot_oci_gateway import CONFIG, MANIFEST, MAX_OBJECT, NexusImage, OCIReader, OCIRequest, accepts_manifest, basic
+from snapshot_oci_gateway import (
+    CONFIG, MANIFEST, MAX_OBJECT, ORIGIN_READ_SECONDS, NexusImage, OCIReader, OCIRequest, accepts_manifest, basic,
+)
 from snapshot_publication import PublicationHeld, SnapshotPublicationStore
 
 
@@ -215,6 +218,62 @@ class SnapshotOciGatewayTest(unittest.TestCase):
             with self.assertRaisesRegex(PublicationHeld, "bytes differ from the authorized digest"):
                 self.origin.check_staged()
         origin.close.assert_called_once()
+
+    def test_origin_deadline_interrupts_blocked_response_reads(self):
+        for phase in ("headers", "body"):
+            with self.subTest(phase=phase):
+                connection = nexus_connection(self.body)
+                connected = connection.sock
+                response = connection.getresponse.return_value
+                now = [0]
+                with (patch("snapshot_oci_gateway.time.monotonic", side_effect=lambda: now[0]),
+                      patch("snapshot_oci_gateway.HTTPConnection", return_value=connection),
+                      patch("snapshot_oci_gateway.Timer", create=True) as watchdog):
+                    def stalled(*_):
+                        now[0] = ORIGIN_READ_SECONDS
+                        watchdog.assert_called_once()
+                        _, shutdown, interrupted = watchdog.call_args.args
+                        shutdown(*interrupted)
+                        connected.shutdown.assert_called_once_with(SHUT_RDWR)
+                        raise RemoteDisconnected("origin connection interrupted")
+
+                    if phase == "headers":
+                        connection.getresponse.side_effect = stalled
+                    else:
+                        def detach_socket():
+                            connection.sock = None
+                            return response
+
+                        connection.getresponse.side_effect = detach_socket
+                        response.read1.side_effect = stalled
+                    with self.assertRaisesRegex(PublicationHeld, "verification exceeded its deadline"):
+                        self.origin.manifest()
+                    watchdog.return_value.cancel.assert_called_once()
+                    self.assertEqual(response.close.call_count, int(phase == "body"))
+                    connection.close.assert_called_once()
+
+    def test_staging_consumes_one_deadline_across_manifest_and_blobs(self):
+        manifest = nexus_connection(self.body)
+        clock = [0]
+        body = BytesIO(self.body)
+
+        def slow_manifest(size):
+            clock[0] = ORIGIN_READ_SECONDS - 1
+            return body.read1(size)
+
+        manifest.getresponse.return_value.read1.side_effect = slow_manifest
+        with (patch("snapshot_oci_gateway.time.monotonic", side_effect=lambda: clock[0]),
+              patch("snapshot_oci_gateway.Timer", create=True),
+              patch("snapshot_oci_gateway.HTTPConnection", side_effect=[manifest, nexus_connection(self.config)]) as connect):
+            self.origin.check_staged()
+        self.assertEqual([call.kwargs["timeout"] for call in connect.call_args_list], [5, 1])
+
+    def test_expired_origin_budget_prevents_a_new_connection(self):
+        with (patch("snapshot_oci_gateway.time.monotonic", return_value=1),
+              patch("snapshot_oci_gateway.HTTPConnection") as connect,
+              self.assertRaisesRegex(PublicationHeld, "verification exceeded its deadline")):
+            self.origin.manifest(deadline=1)
+        connect.assert_not_called()
 
     def test_digest_match_with_wrong_descriptor_size_holds_read(self):
         layer = self.add_layer(size=100001)

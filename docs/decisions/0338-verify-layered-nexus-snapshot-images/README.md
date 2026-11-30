@@ -40,7 +40,11 @@ bounded memory and verifies the full object before sending response headers.
 HEAD verifies bytes without spooling them. At most four concurrent blob
 operations hold slots through verification and delivery. A monotonic client
 send deadline bounds how long a reader can retain a verified spool, independently
-of the origin verification deadline.
+of the origin verification deadline. Origin verification uses one monotonic
+budget across the manifest and required blobs. Each numeric private-origin
+exchange caps the connect and idle timeout by the remaining budget. A watchdog
+shuts down the retained socket at the deadline to interrupt reads even when the
+origin continues to send partial data.
 
 ## Qualification
 
