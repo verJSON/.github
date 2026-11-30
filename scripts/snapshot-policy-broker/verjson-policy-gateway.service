@@ -1,0 +1,32 @@
+[Unit]
+Description=Credential-free verJSON nonproduction snapshot policy gateway
+Requires=verjson-policy-signer.socket
+After=verjson-policy-signer.socket
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/verjson-policy-broker/gateway.py
+DynamicUser=yes
+User=verjson-policy-http
+SupplementaryGroups=verjson-policy-gateway
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+InaccessiblePaths=/etc/verjson-policy-broker
+UMask=0077
+MemoryMax=128M
+TasksMax=16
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

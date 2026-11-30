@@ -1,0 +1,27 @@
+[Unit]
+Description=Private verJSON nonproduction snapshot policy signer
+Requires=verjson-policy-signer.socket
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/verjson-policy-broker/signer.py /etc/verjson-policy-broker/route.json
+DynamicUser=yes
+StateDirectory=verjson-policy-signer
+StateDirectoryMode=0700
+LoadCredentialEncrypted=infisical-universal:/etc/verjson-policy-broker/infisical-universal.cred
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UMask=0077
+MemoryMax=256M
+TasksMax=16
+Restart=on-failure
+RestartSec=2s

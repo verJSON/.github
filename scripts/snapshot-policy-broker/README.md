@@ -1,0 +1,38 @@
+# Nonproduction snapshot policy broker
+
+The deployed route at `https://179.236.93.67/v1/policy-token` admits a single
+protected demo workflow revision for #1954. Caddy obtains and renews its IP
+certificate through the Let's Encrypt short-lived ACME profile. The
+credential-free gateway listens on loopback. The signer accepts bounded
+requests over its systemd-activated Unix socket and verifies GitHub's OIDC
+signature and exact route before reserving one mint per run and attempt.
+The SQLite reservation lives under `/var/lib/verjson-policy-signer` across
+restarts. A reserved attempt stays held when GitHub's answer is ambiguous.
+Use a fresh authorized attempt to retry.
+
+The signer uses the project-scoped Infisical identity
+`snapshot-policy-broker-nonprod-1954` and the `prod` environment in
+`release-authorization-custody`. Its host-encrypted Universal Auth credential
+is supplied through `LoadCredentialEncrypted`. The App private key is only
+read into signer memory after admission. The Infisical access token lasts at
+most 120 seconds. Replace the host credential before its 90-day expiration.
+The current Infisical plan excludes source-IP restrictions for Universal Auth.
+The dedicated identity has a no-access organization role and viewer access to
+the one-key custody project.
+
+Installation requires Debian's `python3-jwt` and `python3-cryptography`,
+Caddy 2.11, and a populated encrypted credential at
+`/etc/verjson-policy-broker/infisical-universal.cred`. Protect the exact demo
+ref against updates and deletions, verify its commit, and pass a reviewed JSON
+file with only `ref`, `sha`, and `audience` to `install.sh` as root on the
+dedicated nonproduction VPS. Use the HTTPS endpoint above as the audience.
+The installer checks the isolated Nexus container, installs the services, and
+restarts the signer and gateway so a route update takes effect. Stop the
+gateway and signer socket to withdraw service. Preserve the ledger through
+rollbacks.
+
+The job checks the grant's repository scope, uses it for the policy check,
+and revokes it. The signer revokes a grant it cannot return on its own socket.
+An ambiguous upstream mint or a disconnect beyond the signer can leave a
+read-only grant valid until GitHub's expiry, bounded at about one hour.
+Credentials are excluded from the SQLite ledger and logs.
