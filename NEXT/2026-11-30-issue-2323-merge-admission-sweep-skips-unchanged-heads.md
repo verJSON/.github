@@ -8,7 +8,8 @@ title: Skip unchanged heads in the scheduled merge-admission sweep
 The 15-minute merge-admission sweep no longer starts a hosted evaluation for a head whose
 last evaluation still answers for it. Each evaluation now digests every input the
 canonical assertion reads for its head (pull requests and their file lists, reviews,
-reviewer permissions, every check run except the producer's own, commit statuses,
+reviewer permissions, every check run except the producer's own in-progress, successful,
+or stale `merge-admission` checks (the set the assertion sets aside), commit statuses,
 workflow runs, the base ref's rules and each workflows ruleset's version, and the
 evaluation code itself) before the assertion runs and again after its verdict, and, when
 both reads agree (a change still in place at the second read leaves no record), records

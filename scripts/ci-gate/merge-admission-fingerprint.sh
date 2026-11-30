@@ -113,13 +113,20 @@ while IFS= read -r login; do
 done <"$work/logins"
 
 # Every evaluation posts a new merge-admission check as the bound App, so those are the
-# producer's own output and not an input; the assertion sets them aside the same way. A
-# same-named check from any other App stays. Each record keeps every field the assertion
-# may read; the pull requests GitHub embeds carry the base SHA, which moves on every base
-# push and which the assertion never reads, so they are dropped, as are repository records.
+# producer's own output and not an input. Exactly the checks the assertion sets aside are
+# dropped, normalized as it normalizes them: the bound App's merge-admission checks still in
+# progress, completed as success, or stale. A completed one with any other conclusion is a
+# failure the assertion reads, and a same-named check from any other App stays, so both are
+# inputs. Each record keeps every field the assertion may read; the pull requests GitHub
+# embeds carry the base SHA, which moves on every base push and which the assertion never
+# reads, so they are dropped, as are repository records.
 listing "check runs" "repos/$repo/commits/$head_sha/check-runs?per_page=100" check_runs "$work/check_runs.raw"
 jq -c --argjson app "$MERGE_ADMISSION_APP_ID" '
-    [.[] | select((.name == "merge-admission" and .app.id? == $app) | not) | del(.pull_requests)]
+    [.[] | select(((.name // "") == "merge-admission" and .app.id? == $app
+                   and (((.status // "completed") | ascii_upcase) != "COMPLETED"
+                        or ((.conclusion // "") | ascii_upcase) == "SUCCESS"
+                        or ((.conclusion // "") | ascii_upcase) == "STALE")) | not)
+     | del(.pull_requests)]
     | sort_by(.id)' "$work/check_runs.raw" >"$work/check_runs" || unreadable "the check runs"
 listing "commit statuses" "repos/$repo/commits/$head_sha/status?per_page=100" statuses "$work/statuses.raw"
 jq -c 'sort_by(.id)' "$work/statuses.raw" >"$work/statuses" || unreadable "the commit statuses"

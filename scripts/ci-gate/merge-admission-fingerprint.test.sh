@@ -200,6 +200,63 @@ else
   fail "the producer's own merge-admission check is not an input (rc=$RC, output: $OUT, baseline: $baseline, stderr: $ERR)"
 fi
 
+# The digest sets aside exactly the bound-App merge-admission checks the assertion sets aside,
+# read from the assertion's own normalization and exclusion programs: a check the digest drops
+# but the assertion still reads (a failed one, say) would let the sweep skip a head whose
+# verdict changed. Each row is one REST check run's <status>~<conclusion> (empty for null).
+assertion="$here/../assert-mergeable-head.sh"
+normalize="$(awk '/^check_runs="\$scratch\/check-runs.json"$/{f=1; next} f' "$assertion" \
+  | sed -n "1,/kind: \"check_run\" } \]'/p" | sed -e "1s/^jq -s '//" -e "\$s/' <.*//")"
+set_aside="$(awk '/^admitted_checks=/{f=1; next} f' "$assertion" \
+  | sed -n "1,/| not) \]'/p" | sed -e '1d' -e "\$s/' \\\\\$//")"
+assertion_keeps() { # status conclusion -> prints true or false
+  jq -cn --arg s "$1" --arg c "$2" --argjson app "$AI_REVIEW_APP_ID" \
+    '{check_runs: [{id: 9200, name: "merge-admission", head_sha: "x", app: {id: $app},
+       status: (if $s == "" then null else $s end), conclusion: (if $c == "" then null else $c end)}]}' \
+    | jq -s "$normalize" \
+    | jq -c --arg context merge-admission --argjson app "$AI_REVIEW_APP_ID" "$set_aside" \
+    | jq -e 'if type == "array" then length == 1 else error("not an inventory") end'
+}
+# A program that could not be read out of the assertion is a broken test, never a pass.
+if [ -z "$normalize" ] || [ -z "$set_aside" ] || [ "$(assertion_keeps completed failure)" != true ] \
+  || [ "$(assertion_keeps completed success)" != false ]; then
+  echo "unbuildable: the assertion's merge-admission exclusion could not be read from $assertion" >&2
+  exit 3
+fi
+diverged=""
+while IFS='~' read -r status conclusion; do
+  seed
+  mutate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" \
+    ".total_count = 2 | .check_runs += [{\"id\":9200,\"name\":\"merge-admission\",\"head_sha\":\"$HEAD_SHA\",\"app\":{\"id\":$AI_REVIEW_APP_ID},\"status\":(\"$status\" | if . == \"\" then null else . end),\"conclusion\":(\"$conclusion\" | if . == \"\" then null else . end)}]"
+  run "$REPO" "$HEAD_SHA" "$PR"
+  [ "$RC" -eq 0 ] || { diverged+=" $status/$conclusion(rc=$RC)"; continue; }
+  fingerprint_keeps=false
+  [ "$OUT" = "$baseline" ] || fingerprint_keeps=true
+  [ "$fingerprint_keeps" = "$(assertion_keeps "$status" "$conclusion")" ] || diverged+=" $status/$conclusion(digest keeps: $fingerprint_keeps)"
+done <<ROWS
+queued~
+in_progress~
+waiting~
+requested~
+pending~
+completed~success
+completed~stale
+completed~failure
+completed~neutral
+completed~cancelled
+completed~skipped
+completed~timed_out
+completed~action_required
+completed~
+~success
+~failure
+ROWS
+if [ -z "$diverged" ]; then
+  pass "the digest sets aside exactly the bound-App merge-admission checks the assertion sets aside"
+else
+  fail "the digest sets aside exactly the bound-App merge-admission checks the assertion sets aside (diverged:$diverged)"
+fi
+
 # Each push to the base moves the base SHA GitHub embeds in check runs, workflow runs, and
 # the pull request, and repository records carry push times. The assertion reads none of
 # them; reading them would re-evaluate every head on every base push.

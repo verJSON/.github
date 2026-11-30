@@ -802,8 +802,11 @@ bound. The replacement compares the inputs themselves.
    the assertion and its verifiers read for the head: each pull request at the head (state,
    draft, head SHA, ref and repository, base ref, author) and its single-page file list,
    its reviews, the live permission of every reviewing user, every check run on the head
-   except the bound App's own `merge-admission` checks, every commit status, every workflow
-   run, the base ref's rules, the `updated_at` of each workflows ruleset, and the
+   except the producer's own output (exactly the checks the assertion sets aside: the bound
+   App's `merge-admission` checks still in progress, completed as success, or stale; a
+   completed one with any other conclusion, or another App's same-named check, stays an
+   input, and a test reads both exclusions from the code and fails if they diverge), every
+   commit status, every workflow run, the base ref's rules, the `updated_at` of each workflows ruleset, and the
    evaluation code itself (the assertion, both verifiers, the producer scripts, and the
    producer workflow). Fields the assertion never reads and that move on every base push
    (embedded pull-request base SHAs, repository records) are left out. Any failed,
