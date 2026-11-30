@@ -812,11 +812,18 @@ bound. The replacement compares the inputs themselves.
    `<!-- merge-admission-evaluation:v1 fingerprint:<sha256> verdict:admitted|refused -->`:
    on the success completion, or, for a gate refusal (assertion exit 3, 4, 5, or 6), on the
    check it leaves in progress. A fault (exit 1 or 2), a verdict other than exactly `true`,
-   a changed pull-request set, or a missing digest records nothing. Reading the digest
-   before the assertion is what makes it safe: a change after the read is one the digest
-   does not describe, so the next sweep evaluates again; read after, it could describe a
-   change no assertion saw. A drift test fails when the assertion or a verifier gains a REST
-   read the digest does not account for.
+   a changed pull-request set, or a missing digest records nothing. The digest is read
+   before the assertion and again after the verdict (each read bounded at 120 seconds), and
+   recorded only when both reads agree: a change still in place at the second read leaves no
+   record, so the next sweep evaluates again. A change made and reverted entirely between
+   the two reads (within one evaluation, seconds to minutes) can still leave a record of a
+   verdict reached on the intermediate state; that residual is bounded only by the six-hour
+   ceiling below. Having the assertion emit a digest of the exact responses it read would
+   close it, and is tracked with the follow-up in
+   [#2325](https://github.com/verJSON/.github/issues/2325). A drift
+   test fails when the assertion or a verifier gains a `gh` call that is not a recognized
+   read the digest accounts for (a GraphQL query, a path held in a variable, a new
+   endpoint) or reads a pull-request field the digest does not record.
 2. **The scheduled sweep skips a head only when its evaluation still answers.** On a
    `schedule` run only, the plan job passes its plan through
    `scripts/ci-gate/merge-admission-sweep-filter.sh`, which drops a head only when all of
@@ -848,8 +855,9 @@ bound. The replacement compares the inputs themselves.
 4. **Outage heartbeat (C10 (ii)).** A successful producer run whose plan job prints
    `merge-admission sweep verified every planned head unchanged since its evaluation` now
    counts as the heartbeat; the filter prints it only when it dropped every head of a
-   non-empty plan. The monitor reads the plan job's annotations only for a run whose
-   evaluate job never started.
+   non-empty plan, and it is the only notice the filter prints (each skipped head is a plain
+   log line, because GitHub keeps ten notice annotations per step). The monitor reads the
+   plan job's annotations only for a run whose evaluate job never started.
 
 ### Consequences
 
@@ -864,11 +872,17 @@ bound. The replacement compares the inputs themselves.
   are not billed savings (ADR 0161).
 - **API budget.** A sweep reads one merge-admission listing per planned head and the
   fingerprint (about ten requests) only for a head with a usable record, instead of a full
-  assertion (10-20 requests) per head. Each evaluation reads the fingerprint in addition.
+  assertion (10-20 requests) per head. Each evaluation reads the fingerprint twice in
+  addition, about twenty requests.
 - **Liveness, not safety, for refusals.** A recorded refusal stays in progress, which blocks,
   so skipping it never admits anything. A refusal that a re-read would reverse without any
-  input changing, such as a Gate W ruleset read that failed transiently (exit 3), now waits
-  for an event, a changed input, or the ceiling instead of the next sweep.
+  input changing now waits for an event, a changed input, or the ceiling (up to about
+  5 h 15 min) instead of the next sweep. These read failures surface as gate refusals today
+  rather than faults: a Gate W ruleset read that failed (exit 3), a malformed rules response
+  (exit 3), and a failed re-fetch of the receipt review in `independent-review-receipt.sh`
+  or of the cited review in `arb-consensus-citation.sh` (Gate R, exit 6). Classifying them
+  as faults (exit 1), which record nothing, is tracked in
+  [#2325](https://github.com/verJSON/.github/issues/2325).
 - **Outage detection.** While every head is unchanged, an App-key or environment outage
   surfaces at the next attempted evaluation (an event, a changed input, or the ceiling)
   rather than within 45 minutes. It cannot lengthen the stale-SUCCESS window of

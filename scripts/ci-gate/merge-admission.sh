@@ -59,12 +59,21 @@ check_id="$(jq -r 'if (.id? | type) == "number" then .id else "" end' <<<"$creat
 # The inputs are fingerprinted after the superseding check exists and before any assertion
 # reads them (ADR 0260, 2026-11-30 amendment): a change in between is one this fingerprint
 # does not describe, so the sweep re-evaluates rather than trusting this verdict.
-fingerprint="$(env -u APP_TOKEN bash "$fingerprinter" "$repo" "$head_sha" "${prs[@]}" </dev/null)" || fingerprint=""
-[[ "$fingerprint" =~ ^[0123456789abcdef]{64}$ ]] || fingerprint=""
+# Read again after the verdict, and recorded only when both reads agree: an input that
+# changed and changed back while the assertion ran would otherwise match a record of a
+# verdict reached on the intermediate state. A read that hangs is bounded and records nothing.
+read_fingerprint() {
+  local digest
+  digest="$(env -u APP_TOKEN timeout 120 bash "$fingerprinter" "$repo" "$head_sha" "${prs[@]}" </dev/null)" || digest=""
+  [[ "$digest" =~ ^[0123456789abcdef]{64}$ ]] || digest=""
+  printf '%s' "$digest"
+}
+fingerprint="$(read_fingerprint)"
 # The record the sweep reads back (merge-admission-sweep-filter.sh). Only this App writes
 # merge-admission checks the sweep trusts, so the record needs no signature of its own.
 record_fields() { # verdict summary
   [ -n "$fingerprint" ] || return 0
+  [ "$(read_fingerprint)" = "$fingerprint" ] || return 0
   printf '%s\0' -f 'output[title]=merge-admission' \
     -f "output[summary]=$2 <!-- merge-admission-evaluation:v1 fingerprint:$fingerprint verdict:$1 -->"
 }

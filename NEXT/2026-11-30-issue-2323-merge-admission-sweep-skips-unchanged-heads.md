@@ -10,15 +10,17 @@ last evaluation still answers for it. Each evaluation now digests every input th
 canonical assertion reads for its head (pull requests and their file lists, reviews,
 reviewer permissions, every check run except the producer's own, commit statuses,
 workflow runs, the base ref's rules and each workflows ruleset's version, and the
-evaluation code itself) before the assertion runs, and records that fingerprint with its
-verdict on the bound-App `merge-admission` check: on the success completion, or, for a
-gate refusal (exit 3-6), on the check it leaves in progress.
+evaluation code itself) before the assertion runs and again after its verdict, and, when
+both reads agree (a change still in place at the second read leaves no record), records
+that fingerprint with the verdict on the bound-App
+`merge-admission` check: on the success completion, or, for a gate refusal (exit 3-6), on
+the check it leaves in progress. Event-driven evaluations take and record it too.
 
 On a scheduled run only, the plan job drops a head when its current inputs digest to the
 recorded fingerprint, its newest `merge-admission` check is that bound-App record in the
 state the record claims, and the evaluation is not within 45 minutes of its six-hour
 ceiling. Any other case, any unreadable input, or a filter that fails evaluates the head
-as before. Event-driven runs and manual dispatches are unchanged, as are the required
-check, its fail-closed states, and every trigger. A sweep that verifies every head
-unchanged counts as the outage monitor's heartbeat. With N unchanged open heads, a sweep
+as before. Event-driven runs and manual dispatches never skip a head, and the required
+check, its fail-closed states, and every trigger are unchanged. A sweep that verifies
+every head unchanged counts as the outage monitor's heartbeat. With N unchanged open heads, a sweep
 now costs one plan job instead of N + 3 jobs (ADR 0260, 2026-11-30 amendment; #2323).

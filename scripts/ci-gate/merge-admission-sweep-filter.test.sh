@@ -90,7 +90,7 @@ reset_env
 export "CHECKS_$SHA_B=$(listing "$(check 502 "$SHA_B" completed success "$(record "$FP_A" admitted)")")"
 run
 if [ "$RC" -eq 0 ] && [ "$OUT" = "[{\"head_sha\":\"$SHA_B\",\"prs\":[8,9]}]" ] \
-  && grep -qF "::notice::merge-admission sweep skipped head $SHA_A: its inputs are unchanged since check run 501 (admitted)" <<<"$ERR"; then
+  && grep -qxF "merge-admission sweep skipped head $SHA_A: its inputs are unchanged since check run 501 (admitted)" <<<"$ERR"; then
   pass "an admitted head with unchanged inputs and a current check is dropped from the sweep"
 else
   fail "an admitted head with unchanged inputs and a current check is dropped from the sweep (rc=$RC, output: $OUT, stderr: $ERR)"
@@ -102,7 +102,7 @@ export "CHECKS_$SHA_A=$(listing "$(check 501 "$SHA_A" in_progress '' "$(record "
 export "FP_$SHA_B="
 run
 if [ "$RC" -eq 0 ] && [ "$OUT" = "[{\"head_sha\":\"$SHA_B\",\"prs\":[8,9]}]" ] \
-  && grep -qF "::notice::merge-admission sweep skipped head $SHA_A: its inputs are unchanged since check run 501 (refused)" <<<"$ERR"; then
+  && grep -qxF "merge-admission sweep skipped head $SHA_A: its inputs are unchanged since check run 501 (refused)" <<<"$ERR"; then
   pass "a refused head with unchanged inputs, still in progress, is dropped from the sweep"
 else
   fail "a refused head with unchanged inputs, still in progress, is dropped from the sweep (rc=$RC, output: $OUT, stderr: $ERR)"
@@ -245,6 +245,22 @@ if [ "$RC" -eq 0 ] && [ "$OUT" = "[]" ] && grep -qxF "$HEARTBEAT" <<<"$ERR"; the
   pass "a sweep that skips every planned head emits the verified-unchanged marker"
 else
   fail "a sweep that skips every planned head emits the verified-unchanged marker (rc=$RC, output: $OUT, stderr: $ERR)"
+fi
+# GitHub keeps at most ten notice annotations per step, so a notice per skipped head would
+# bury the marker on any repository with ten or more open heads.
+reset_env
+PLAN='['
+for i in $(seq 10 21); do
+  sha="$(printf '%040x' "$i")"
+  export "FP_$sha=$FP_A" "CHECKS_$sha=$(listing "$(check "$((600 + i))" "$sha" completed success "$(record "$FP_A" admitted)")")"
+  PLAN+="{\"head_sha\":\"$sha\",\"prs\":[$i]},"
+done
+PLAN="${PLAN%,}]"
+run
+if [ "$RC" -eq 0 ] && [ "$OUT" = "[]" ] && [ "$(grep -c '^::notice::' <<<"$ERR")" -eq 1 ] && grep -qxF "$HEARTBEAT" <<<"$ERR"; then
+  pass "a sweep that skips twelve heads emits the marker as its only notice"
+else
+  fail "a sweep that skips twelve heads emits the marker as its only notice (rc=$RC, output: $OUT, notices: $(grep -c '^::notice::' <<<"$ERR"))"
 fi
 for case_name in 'one head evaluated' 'an empty plan'; do
   reset_env

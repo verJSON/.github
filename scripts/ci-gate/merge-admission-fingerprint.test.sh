@@ -277,7 +277,7 @@ fi
 # An empty answer is no record. jq 1.6, which some runners carry, exits 0 on empty input
 # even with -e, so a record that silently drops out would shrink the digest instead.
 for path in "repos/$REPO/pulls/$PR" "repos/$REPO/collaborators/bob/permission" "repos/$REPO/rulesets/20722935" \
-  "repos/$REPO/pulls/$PR/files?per_page=100"; do
+  "repos/$REPO/pulls/$PR/files?per_page=100" "repos/$REPO/pulls/$PR/reviews?per_page=100" "repos/$REPO/rules/branches/main"; do
   seed
   : >"$FIX/$(printf '%s' "$path" | tr '/?&=' '____')"
   run "$REPO" "$HEAD_SHA" "$PR"
@@ -333,15 +333,38 @@ repos/{}/rules/branches/{}~fingerprinted
 repos/{}/rulesets/{}~fingerprinted (updated_at of each workflows ruleset)
 MAP
 )"
-read_endpoints="$(cat "$here/../assert-mergeable-head.sh" "$here/independent-review-receipt.sh" "$here/arb-consensus-citation.sh" \
-  | sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba' -e '}' \
-  | grep -oE 'gh (api( +--paginate)?( +-X GET)? +"repos/[^"]*"|pr view)' \
+evaluation_code() { # the assertion and its verifiers, continuation lines joined, comments dropped
+  cat "$here/../assert-mergeable-head.sh" "$here/independent-review-receipt.sh" "$here/arb-consensus-citation.sh" \
+    | sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba' -e '}' | grep -vE '^[[:space:]]*#'
+}
+READ_RE='gh (api( +--paginate)?( +-X GET)? +"repos/[^"]*"|pr view)'
+read_endpoints="$(evaluation_code \
+  | grep -oE "$READ_RE" \
   | sed -E 's/^gh api( +--paginate)?( +-X GET)? +//; s/"//g; s/\?.*//; s/\$\{?[A-Za-z_][A-Za-z_0-9]*\}?/{}/g' | sort -u)"
 declared_endpoints="$(cut -d'~' -f1 <<<"$declared" | sort -u)"
 if [ -n "$read_endpoints" ] && [ "$read_endpoints" = "$declared_endpoints" ]; then
   pass "every REST read of the assertion and its verifiers is fingerprinted or fixed for the head"
 else
   fail "every REST read of the assertion and its verifiers is fingerprinted or fixed for the head (read: $(paste -sd, <<<"$read_endpoints"); declared: $(paste -sd, <<<"$declared_endpoints"))"
+fi
+
+# A read the pattern above cannot parse (graphql, a path in a variable, another subcommand)
+# must fail too, not pass unseen. The only other `gh` text is prose inside a message.
+# Each call starts its own line, so a call sharing a line with a recognized read is still seen.
+unrecognized="$(evaluation_code | sed -E 's/(^|[^A-Za-z0-9_./-])(gh [a-z]+)/\1\n\2/g' \
+  | grep -E '^gh [a-z]+' | grep -vE "^($READ_RE)" | cut -d ' ' -f 1-4 | sort -u)"
+if [ "$unrecognized" = "gh run rerun answers" ]; then
+  pass "every gh call of the assertion and its verifiers is a recognized read"
+else
+  fail "every gh call of the assertion and its verifiers is a recognized read (unrecognized: $unrecognized)"
+fi
+
+# The assertion reads these pull-request fields; the digest records each of them.
+pr_view_fields="$(evaluation_code | grep -oE 'gh pr view [^)]*--json [A-Za-z,]+' | sed -E 's/.*--json //')"
+if [ "$pr_view_fields" = "headRefOid,baseRefName,headRefName,headRepository,author" ]; then
+  pass "the pull-request fields the assertion reads are the ones the digest records"
+else
+  fail "the pull-request fields the assertion reads are the ones the digest records (read: $pr_view_fields)"
 fi
 
 # --- usage -----------------------------------------------------------------------------------------

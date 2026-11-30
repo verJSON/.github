@@ -82,7 +82,7 @@ for pr in "${prs[@]}"; do
   cat "$work/record" >>"$work/pulls"
   gh api --paginate "repos/$repo/pulls/$pr/reviews?per_page=100" </dev/null >"$work/pages" \
     || unreadable "could not list the reviews of #$pr"
-  jq -cse --argjson n "$pr" 'if all(.[]; type == "array") then {pr: $n, reviews: (add // [] | sort_by(.id))}
+  jq -cse --argjson n "$pr" 'if length > 0 and all(.[]; type == "array") then {pr: $n, reviews: (add | sort_by(.id))}
       else error("malformed") end' "$work/pages" >>"$work/reviews" || unreadable "the reviews of #$pr are malformed"
 done
 
@@ -137,7 +137,7 @@ while IFS= read -r base; do
   [ -n "$base_path" ] || unreadable "base ref $base cannot be encoded"
   gh api --paginate "repos/$repo/rules/branches/$base_path" </dev/null >"$work/pages" \
     || unreadable "could not read the rules of $base"
-  jq -cse --arg b "$base" 'if all(.[]; type == "array") then {base: $b, rules: (add // [])}
+  jq -cse --arg b "$base" 'if length > 0 and all(.[]; type == "array") then {base: $b, rules: add}
       else error("malformed") end' "$work/pages" >"$work/base_rules" || unreadable "the rules of $base are malformed"
   cat "$work/base_rules" >>"$work/rules"
   while IFS= read -r ruleset_id; do

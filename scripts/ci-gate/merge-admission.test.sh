@@ -30,6 +30,9 @@ producer="$tmp/tree/scripts/ci-gate/merge-admission.sh"
 cat >"$tmp/tree/scripts/ci-gate/merge-admission-fingerprint.sh" <<'FINGERPRINT'
 #!/usr/bin/env bash
 printf 'fingerprint %s token=%s app=%s\n' "$*" "${GH_TOKEN:-}" "${APP_TOKEN-<unset>}" >>"$CALLS"
+# FP_OUT_AFTER, when set, answers every read after the first: the inputs changed meanwhile.
+if [ -n "${FP_OUT_AFTER:-}" ] && [ -e "$FP_READ" ]; then printf '%s' "$FP_OUT_AFTER"; exit 0; fi
+: >"$FP_READ"
 printf '%s' "$FP_OUT"
 exit "$FP_RC"
 FINGERPRINT
@@ -68,7 +71,9 @@ export PATH="$tmp/bin:$PATH" CALLS="$tmp/calls" ASSERT_APP_TOKEN="$tmp/assert-ap
 reset_env() {
   : >"$CALLS"
   unset FAIL_CREATE FAIL_COMPLETE FAIL_LIST ASSERT_REFUSE_PR
-  export FP_OUT="$FINGERPRINT" FP_RC=0
+  export FP_OUT="$FINGERPRINT" FP_RC=0 FP_READ="$tmp/fp-read"
+  unset FP_OUT_AFTER
+  rm -f "$FP_READ"
   export APP_TOKEN=app-token GH_TOKEN=read-token
   export ASSERT_STDOUT=true ASSERT_RC=0
   export CREATE_RESPONSE="{\"id\":$CHECK_ID,\"name\":\"merge-admission\",\"head_sha\":\"$HEAD_SHA\",\"status\":\"in_progress\",\"conclusion\":null,\"app\":{\"id\":$AI_REVIEW_APP_ID}}"
@@ -104,7 +109,7 @@ fi
 # could describe a change no assertion saw (ADR 0260, 2026-11-30 amendment).
 reset_env
 run
-fp_line="$(grep -n '^fingerprint ' "$CALLS" | cut -d: -f1)"
+fp_line="$(grep -m 1 -n '^fingerprint ' "$CALLS" | cut -d: -f1)"
 assert_line="$(grep -m 1 -n '^assert ' "$CALLS" | cut -d: -f1)"
 if [ "$RC" -eq 0 ] && [ "${fp_line:-0}" -gt 1 ] && [ "${assert_line:-0}" -gt "${fp_line:-0}" ] \
   && grep -qxF "fingerprint $REPO $HEAD_SHA $PR token=read-token app=<unset>" "$CALLS"; then
@@ -220,6 +225,25 @@ for fp in 'rc:1' 'out:not-a-digest'; do
       fail "a fingerprint that is unavailable ($fp) records nothing for exit $refusal (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
     fi
   done
+done
+
+# The inputs are read again after the verdict: one that changed and changed back would
+# otherwise match a record of a verdict reached on the intermediate state.
+for refusal in 0 6; do
+  reset_env
+  export FP_OUT_AFTER
+  FP_OUT_AFTER=$(printf 'e%.0s' {1..64})
+  [ "$refusal" -eq 0 ] || { ASSERT_RC="$refusal" ASSERT_STDOUT=''; }
+  run
+  last_fp="$(grep -n '^fingerprint ' "$CALLS" | tail -n 1 | cut -d: -f1)"
+  last_assert="$(grep -n '^assert ' "$CALLS" | tail -n 1 | cut -d: -f1)"
+  if [ "$RC" -eq 0 ] && [ "$(grep -c '^fingerprint ' "$CALLS")" -eq 2 ] && [ "${last_fp:-0}" -gt "${last_assert:-0}" ] \
+    && ! grep -q -- 'output\[' "$CALLS" \
+    && { [ "$refusal" -ne 0 ] || grep -q -- '-f status=completed -f conclusion=success' "$CALLS"; }; then
+    pass "inputs that changed during the evaluation (exit $refusal) record nothing"
+  else
+    fail "inputs that changed during the evaluation (exit $refusal) record nothing (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+  fi
 done
 
 # A record that cannot be written changes nothing else: the check stays as it was.

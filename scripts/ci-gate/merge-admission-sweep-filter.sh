@@ -69,7 +69,9 @@ while IFS= read -r entry; do
   fingerprint=""
   [ -z "$record" ] || fingerprint="$(bash "$fingerprinter" "$repo" "$head_sha" "${prs[@]}" </dev/null)" || fingerprint=""
   if [ -n "$record" ] && [[ "$fingerprint" =~ ^[0123456789abcdef]{64}$ ]] && [ "$fingerprint" = "$recorded_fingerprint" ]; then
-    printf '::notice::merge-admission sweep skipped head %s: its inputs are unchanged since check run %s (%s)\n' \
+    # A plain log line: GitHub keeps ten notice annotations per step, and the marker below
+    # must be one of them.
+    printf 'merge-admission sweep skipped head %s: its inputs are unchanged since check run %s (%s)\n' \
       "$head_sha" "$(jq -r '.id' <<<"$current")" "$verdict" >&2
     continue
   fi
