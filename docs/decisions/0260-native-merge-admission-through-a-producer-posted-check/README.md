@@ -757,3 +757,156 @@ under [#2223](https://github.com/verJSON/.github/issues/2223). Bypass-list retir
 remains [#1964](https://github.com/verJSON/.github/issues/1964) (C11). Decision 7's
 non-bypass `lightningleap` merge-button canary stays credential-blocked as recorded
 on #2031; it is not reopened as a #1945 close gate.
+
+## Amendment 2026-11-30: the scheduled sweep skips a head its evaluation still answers for
+
+- **Status:** Proposed. **Requires owner ratification before merge** (sensitive class:
+  required checks and merge gates). The implementation ships in the same change, but this
+  amendment does not take effect until the owner ratifies it on the pull request or on
+  [#2323](https://github.com/verJSON/.github/issues/2323).
+- **Issue:** [#2323](https://github.com/verJSON/.github/issues/2323) (the sweep is the
+  largest single GitHub Actions cost).
+- **Board:** ARB run of 2026-11-30, "GitLab estate migration, wave 0 (ADR 0258)", slate
+  digest `911c101f02d112fb0d32cba6e2b3a782bc60d3669fbadd4800314f11574130d0`, item Q4-A,
+  APPROVED (unanimous, advisory; ratification pending). The owner's direction on #2323 was
+  to proceed as the board deems fit; that direction is not ratification of this record.
+
+### Context
+
+The sweep (Decision 5, "a periodic sweep of open enrolled pull requests at most 15 minutes
+apart") starts one evaluate job per distinct non-draft head, plus the plan job and the
+environment admission's two jobs, every 15 minutes (Consequences, the ephemeral-lane
+bullet). Between 2026-11-27 and 2026-11-30, `verjson-ci` ran 268 scheduled producer runs
+of 14-15 jobs and `verjson-git-runners` 287 of 5 jobs (#2323, org billing usage API).
+Hosted jobs bill per job, rounded up to the minute, so `verjson-ci` alone spends about
+1,440 billable minutes a day, about $8.6. Almost every one of those evaluations answers
+again for inputs that have not changed: on 2026-11-30 every open head in `verjson-ci` was
+a refusal left in progress, re-refused every 15 minutes.
+
+The rollout gates above listed one cheaper sweep as a rate-limit option:
+
+> skipping, in the sweep, a head whose newest bound-App `merge-admission` check postdates
+> the head's last event.
+
+That rule is **rejected and replaced** here. The inputs only the sweep sees emit no event:
+a check from an App other than GitHub Actions, a reviewer's permission change, a ruleset
+edit. A check that postdates the last event says nothing about them, so the rule would
+lengthen their detection bound from the next sweep to the next unrelated event, without
+bound. The replacement compares the inputs themselves.
+
+### Decision
+
+1. **Every evaluation records what it answered for.** After `merge-admission.sh` creates
+   the superseding in-progress check (Decision 4, unchanged as the first action) and before
+   the assertion runs, `scripts/ci-gate/merge-admission-fingerprint.sh` digests every input
+   the assertion and its verifiers read for the head: each pull request at the head (state,
+   draft, head SHA, ref and repository, base ref, author) and its single-page file list,
+   its reviews, the live permission of every reviewing user, every check run on the head
+   except the bound App's own `merge-admission` checks, every commit status, every workflow
+   run, the base ref's rules, the `updated_at` of each workflows ruleset, and the
+   evaluation code itself (the assertion, both verifiers, the producer scripts, and the
+   producer workflow). Fields the assertion never reads and that move on every base push
+   (embedded pull-request base SHAs, repository records) are left out. Any failed,
+   truncated, or malformed read yields no digest. The evaluation records the digest and its
+   verdict in the check's output as
+   `<!-- merge-admission-evaluation:v1 fingerprint:<sha256> verdict:admitted|refused -->`:
+   on the success completion, or, for a gate refusal (assertion exit 3, 4, 5, or 6), on the
+   check it leaves in progress. A fault (exit 1 or 2), a verdict other than exactly `true`,
+   a changed pull-request set, or a missing digest records nothing. Reading the digest
+   before the assertion is what makes it safe: a change after the read is one the digest
+   does not describe, so the next sweep evaluates again; read after, it could describe a
+   change no assertion saw. A drift test fails when the assertion or a verifier gains a REST
+   read the digest does not account for.
+2. **The scheduled sweep skips a head only when its evaluation still answers.** On a
+   `schedule` run only, the plan job passes its plan through
+   `scripts/ci-gate/merge-admission-sweep-filter.sh`, which drops a head only when all of
+   these hold, and otherwise leaves it to be evaluated exactly as before:
+   - **(a)** its inputs, read now, digest to the fingerprint recorded on its check;
+   - **(b)** that check is current: the newest `merge-admission` check run on the head from
+     any producer is the bound App's, for this head, carrying exactly one well-formed `v1`
+     record, in the state the record claims (admitted: completed success; refused: in
+     progress). A newer evaluation, one still running, a stale, cancelled, or failed
+     conclusion, or another producer's same-named check supersedes the record;
+   - **(c)** nothing expires before the next sweep. No input of the assertion depends on the
+     clock, so the sweep owns the one time-based condition: an evaluation answers for at most
+     six hours from its check's start, and the next sweep is counted as late as 45 minutes
+     away (three missed schedules, the outage heartbeat). A record within 45 minutes of its
+     ceiling, or without a readable start, is evaluated now. The ceiling also bounds
+     GitHub's 14-day stale conclusion and any input the digest might yet miss.
+
+   Missing, superseded, cancelled, expired, or unreadable state takes the existing
+   evaluation path. The filter only removes planned entries; a malformed plan, an
+   unreadable clock, a failure, or a 180-second timeout makes the plan job evaluate every
+   planned head.
+3. **What does not change.** The required context `merge-admission`, its App binding, its
+   fail-closed states (in progress on any refusal or error), Decision 4's ordering, every
+   event-driven `workflow_run` evaluation and its per-head concurrency, the manual
+   `workflow_dispatch` sweep (an operator's forced re-evaluation, part of the ruleset-edit
+   procedure), and the trigger list. Every scheduled sweep still reads every input only the
+   sweep sees for every planned head, in one job, so their detection bound stays the next
+   sweep (targeted 15 minutes).
+4. **Outage heartbeat (C10 (ii)).** A successful producer run whose plan job prints
+   `merge-admission sweep verified every planned head unchanged since its evaluation` now
+   counts as the heartbeat; the filter prints it only when it dropped every head of a
+   non-empty plan. The monitor reads the plan job's annotations only for a run whose
+   evaluate job never started.
+
+### Consequences
+
+- **Cost.** With N open heads whose inputs are unchanged, a scheduled sweep runs one plan
+  job instead of N + 3 jobs. Heads evaluated together reach the re-evaluation point (5 h 15 min)
+  together, about 4.5 times a day, so a day costs about 96 + 4.5 x (N + 3) jobs instead of
+  96 x (N + 3); for `verjson-ci` (N = 12) that is about 164 jobs instead of 1,440, about 89%
+  fewer, before event-driven evaluations, which are unchanged. The plan job now reads about
+  ten requests per head that carries a usable record; on a hosted runner that is expected to
+  stay inside the first billed minute for a dozen heads, which the canary measures.
+  `verjson-git-runners` and this repository are public, so their standard-runner minutes
+  are not billed savings (ADR 0161).
+- **API budget.** A sweep reads one merge-admission listing per planned head and the
+  fingerprint (about ten requests) only for a head with a usable record, instead of a full
+  assertion (10-20 requests) per head. Each evaluation reads the fingerprint in addition.
+- **Liveness, not safety, for refusals.** A recorded refusal stays in progress, which blocks,
+  so skipping it never admits anything. A refusal that a re-read would reverse without any
+  input changing, such as a Gate W ruleset read that failed transiently (exit 3), now waits
+  for an event, a changed input, or the ceiling instead of the next sweep.
+- **Outage detection.** While every head is unchanged, an App-key or environment outage
+  surfaces at the next attempted evaluation (an event, a changed input, or the ceiling)
+  rather than within 45 minutes. It cannot lengthen the stale-SUCCESS window of
+  precondition (b): a skipped head's inputs were shown unchanged with the job token, and a
+  changed head is planned and its failed evaluation alerts as before.
+- **Adoption.** Consumers adopt by regenerating their caller at a contract SHA that
+  contains this change (`scripts/gen-merge-admission-caller.sh`); the caller's grants
+  already cover the plan job's new read scopes, and nothing else in it changes. This
+  repository's own caller calls the local workflow and adopts on merge.
+- **Rollback.** Revert the plan step's filter block; evaluations keep recording, which
+  nothing then reads.
+
+### Rejected alternatives
+
+- **The event-timestamp skip** quoted above, for the reason given there.
+- **An hourly or slower cadence.** It lengthens the bound for every sweep-only input; any
+  longer bound needs its own board review and owner ratification of per-input bounds and
+  canaries.
+- **Running the sweep on GitLab or self-hosted runners** (ADR 0258, ADR 0161). Rejected
+  until verjson-git-runners#208 and ADR 0161's gates pass.
+
+### Gates before ratification is acted on
+
+Canaries on an enrolled repository, recorded on #2323: a lost or cancelled evaluation (a
+newer check without a record) is evaluated; a non-Actions check, a permission change, and a
+ruleset edit on an otherwise unchanged head are each evaluated by the next sweep; a record
+reaching its ceiling is evaluated; scheduler delays and failed evaluations while skipping is
+enabled; and no head is admitted on a stale or missing check. Billed Actions spend
+attributable to the sweep, from the org billing usage report, over 7 days before and after,
+absolute and normalized per sweep run and per open enrolled head, accounting for the
+per-job one-minute minimum, reported separately for private and public repositories.
+
+### Verification
+
+`bash scripts/ci-gate/merge-admission-fingerprint.test.sh`,
+`bash scripts/ci-gate/merge-admission-sweep-filter.test.sh`,
+`bash scripts/ci-gate/merge-admission.test.sh`,
+`python3 scripts/ci-gate/merge-admission-workflow.test.py`, and
+`python3 scripts/ci-gate/merge-admission-outage.test.py`, all in the `merge-gate` group.
+The fingerprint was read twice, a minute apart, for six live open heads in `verjson-ci`
+and this repository, and was identical each time.
