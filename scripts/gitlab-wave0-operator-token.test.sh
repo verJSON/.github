@@ -73,12 +73,19 @@ for scenario in accepted other-token different-token inactive other-user not-adm
   esac || { echo "Unexpected revocation outcome for $scenario: $rc $output" >&2; exit 1; }
 done
 # Every runbook block that writes to GitLab through glab checks the token before its first
-# write, so no block can act on a credential §2.1 did not record.
+# write and stops on failure, so no block can act on a credential §2.1 did not record.
+# Only sh and text fences exist, so no shell block escapes the scan under another label.
+fences=$(grep -n '^```.' "$runbook" | grep -v -e ':```sh$' -e ':```text$' || true)
+[[ -z $fences ]] || { echo "Runbook fences other than sh or text: $fences" >&2; exit 1; }
 unguarded=$(awk '
-  /^\x60\x60\x60sh$/ { block = 1; start = NR; guarded = 0; next }
-  block && /^\x60\x60\x60$/ { block = 0; next }
-  block && /^operator_token_ok( record)? \|\| / { guarded = 1 }
-  block && /(^|[^_[:alnum:]])gl -X / && !guarded { print start; block = 0 }' "$runbook")
-[[ -z $unguarded ]] || { echo "GitLab write blocks without operator_token_ok, starting at lines: $unguarded" >&2; exit 1; }
-[[ $(grep -c '^operator_token_ok' "$runbook") -ge 6 ]]
+  /^```sh$/ { block = 1; start = NR; guarded = 0; fn = 0; next }
+  block && /^```$/ { block = 0; next }
+  block && /^[A-Za-z_][A-Za-z0-9_]*\(\) \{$/ { fn = 1 }
+  block && fn && /^\}$/ { fn = 0; next }
+  block && !fn && /^operator_token_ok( record)? \|\| (stop .*|\{ echo .*; exit 1; \})$/ { guarded = 1 }
+  block && /(^|[^_[:alnum:]])(gl|glab api) ([^|;]* )?(-X|--method|-[fF] |--field|--raw-field|--input)/ && !guarded {
+    print start; block = 0 }' "$runbook")
+[[ -z $unguarded ]] || { echo "GitLab write blocks without a stopping operator_token_ok, starting at lines: $unguarded" >&2; exit 1; }
+[[ $(grep -c '^operator_token_ok record || ' "$runbook") == 1 ]] \
+  || { echo '§2.1 must record the operator token exactly once' >&2; exit 1; }
 printf 'Wave 0 operator token tests passed\n'
