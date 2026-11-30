@@ -417,7 +417,15 @@ class ProducerTests(unittest.TestCase):
     def test_a_filter_that_fails_or_prints_no_array_leaves_the_whole_plan(self):
         # The filter may only shrink the plan; when it cannot answer, every head is evaluated,
         # exactly as before the amendment.
-        for body in ("cat >/dev/null; exit 1", "cat >/dev/null; echo 'not json'", "cat >/dev/null; echo '{}'"):
+        # A filter that printed an array and then failed answered for no head.
+        for body in (
+            "cat >/dev/null; exit 1",
+            "cat >/dev/null; echo 'not json'",
+            "cat >/dev/null; echo '{}'",
+            "cat >/dev/null; echo '[]'; exit 1",
+            # jq 1.6 accepts empty input under -e, so silence must not read as an empty plan.
+            "cat >/dev/null; exit 0",
+        ):
             with self.subTest(body=body):
                 outputs, _ = self.run_plan_step(skips="true", filter_body=body)
                 self.assertEqual(outputs["count"], "2")

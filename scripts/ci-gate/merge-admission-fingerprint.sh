@@ -19,7 +19,8 @@ unreadable() { printf '::warning::merge-admission could not fingerprint %s head 
 
 # Every record is kept in a file and joined with --slurpfile: a head's inventory routinely
 # exceeds the 128 KiB a single argument may carry, and a failed hand-off must never leave
-# a digest of less than the whole document.
+# a digest of less than the whole document. Each single record must also be non-empty:
+# jq 1.6 exits 0 on empty input even under -e, which would silently drop the record.
 work="$(mktemp -d)" || unreadable "no scratch directory"
 trap 'rm -rf "$work"' EXIT
 
@@ -45,7 +46,7 @@ head_sha="$2"
 shift 2
 prs=("$@")
 [[ "$repo" =~ ^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+$ ]] || usage
-[[ "$head_sha" =~ ^[0123456789abcdef]{40}$ ]] || { usage; exit 2; }
+[[ "$head_sha" =~ ^[0123456789abcdef]{40}$ ]] || { echo "usage: $0 <owner/repo> <head-sha> <pr-number>..." >&2; exit 2; }
 for pr in "${prs[@]}"; do [[ "$pr" =~ ^[123456789][0123456789]*$ ]] || usage; done
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -76,7 +77,9 @@ for pr in "${prs[@]}"; do
          and (.base.ref | type) == "string" then
         {number, state, draft, head: {sha: .head.sha, ref: .head.ref, repo: .head.repo.full_name?},
          base: {ref: .base.ref}, author: .user.login}
-      else error("not #\($n)") end' "$work/pull" >>"$work/pulls" || unreadable "#$pr is not a pull request record"
+      else error("not #\($n)") end' "$work/pull" >"$work/record" && [ -s "$work/record" ] \
+    || unreadable "#$pr is not a pull request record"
+  cat "$work/record" >>"$work/pulls"
   gh api --paginate "repos/$repo/pulls/$pr/reviews?per_page=100" </dev/null >"$work/pages" \
     || unreadable "could not list the reviews of #$pr"
   jq -cse --argjson n "$pr" 'if all(.[]; type == "array") then {pr: $n, reviews: (add // [] | sort_by(.id))}
@@ -89,7 +92,8 @@ done
 for pr in "${prs[@]}"; do
   gh api "repos/$repo/pulls/$pr/files?per_page=100" </dev/null >"$work/page" || unreadable "could not list the files of #$pr"
   jq -ce --argjson n "$pr" 'if type == "array" then {pr: $n, files: .} else error("malformed") end' "$work/page" \
-    >>"$work/files" || unreadable "the file list of #$pr is malformed"
+    >"$work/record" && [ -s "$work/record" ] || unreadable "the file list of #$pr is malformed"
+  cat "$work/record" >>"$work/files"
 done
 
 # Gate R reads each candidate reviewer's live permission, which changes without an event.
@@ -103,8 +107,9 @@ while IFS= read -r login; do
     || unreadable "could not read the permission of $login"
   jq -ce --arg l "$login" '
       if (.role_name | type) == "string" and (.permission | type) == "string"
-      then {login: $l, permission, role_name} else error("no role") end' "$work/permission" >>"$work/permissions" \
-    || unreadable "the permission of $login is malformed"
+      then {login: $l, permission, role_name} else error("no role") end' "$work/permission" >"$work/record" \
+    && [ -s "$work/record" ] || unreadable "the permission of $login is malformed"
+  cat "$work/record" >>"$work/permissions"
 done <"$work/logins"
 
 # Every evaluation posts a new merge-admission check as the bound App, so those are the
@@ -140,7 +145,9 @@ while IFS= read -r base; do
     printf '%s\n' "$ruleset_id" >>"$work/ruleset_ids"
     gh api "repos/$repo/rulesets/$ruleset_id" </dev/null >"$work/ruleset" || unreadable "could not read ruleset $ruleset_id"
     jq -ce --argjson id "$ruleset_id" 'if (.updated_at | type) == "string" then {id: $id, updated_at}
-        else error("unversioned") end' "$work/ruleset" >>"$work/rulesets" || unreadable "ruleset $ruleset_id has no version"
+        else error("unversioned") end' "$work/ruleset" >"$work/record" && [ -s "$work/record" ] \
+      || unreadable "ruleset $ruleset_id has no version"
+    cat "$work/record" >>"$work/rulesets"
   done < <(jq -r '.rules[] | select(.type == "workflows") | .ruleset_id | numbers' "$work/base_rules")
 done <"$work/bases"
 

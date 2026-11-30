@@ -36,7 +36,8 @@ plan="$(jq -ce '
          and (.head_sha | type) == "string" and (.head_sha | test("^[0123456789abcdef]{40}$"))
          and (.prs | type) == "array" and (.prs | length) > 0
          and all(.prs[]; type == "number" and . >= 1 and floor == .))
-    then . else error("malformed plan") end')" || { echo "merge-admission sweep: the plan is malformed" >&2; exit 1; }
+    then . else error("malformed plan") end')" && [ -n "$plan" ] \
+  || { echo "merge-admission sweep: the plan is malformed" >&2; exit 1; }
 kept='[]'
 while IFS= read -r entry; do
   head_sha="$(jq -r '.head_sha' <<<"$entry")"
@@ -46,11 +47,11 @@ while IFS= read -r entry; do
   # that name from any producer, which must be the bound App's, on this head, in the state
   # its record claims (admitted: completed success; refused: still in progress). A newer
   # evaluation, one still running, one GitHub concluded stale, or another producer's check
-  # supersedes the record.
+  # supersedes the record. A listing that fails part-way is unreadable, never its first page.
   current="$(gh api --paginate "repos/$repo/commits/$head_sha/check-runs?check_name=merge-admission&per_page=100" </dev/null \
     | jq -cs --argjson app "$MERGE_ADMISSION_APP_ID" --arg head "$head_sha" '
         [.[].check_runs[] | select(.name == "merge-admission")] | max_by(.id) // empty
-        | select(.app.id? == $app and .head_sha == $head)')"
+        | select(.app.id? == $app and .head_sha == $head)')" || current=""
   record="$(jq -r '.output.summary // ""' <<<"$current" \
     | grep -oE '<!-- merge-admission-evaluation:v1 fingerprint:[0123456789abcdef]{64} verdict:(admitted|refused) -->')"
   recorded_fingerprint="$(sed -E 's/.*fingerprint:([0123456789abcdef]{64}).*/\1/' <<<"$record")"

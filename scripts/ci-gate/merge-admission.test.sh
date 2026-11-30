@@ -105,7 +105,7 @@ fi
 reset_env
 run
 fp_line="$(grep -n '^fingerprint ' "$CALLS" | cut -d: -f1)"
-assert_line="$(grep -n '^assert ' "$CALLS" | head -n 1 | cut -d: -f1)"
+assert_line="$(grep -m 1 -n '^assert ' "$CALLS" | cut -d: -f1)"
 if [ "$RC" -eq 0 ] && [ "${fp_line:-0}" -gt 1 ] && [ "${assert_line:-0}" -gt "${fp_line:-0}" ] \
   && grep -qxF "fingerprint $REPO $HEAD_SHA $PR token=read-token app=<unset>" "$CALLS"; then
   pass "the inputs are fingerprinted with the read-only token after the check is created and before the assertion"

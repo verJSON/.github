@@ -45,7 +45,9 @@ case "$*" in
     path="${*: -1}"; head="${path##*/commits/}"; head="${head%%/*}"
     [ "${FAIL_CHECKS:-}" != "$head" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
     var="CHECKS_$head"
-    printf '%s\n' "${!var:-{\"total_count\":0,\"check_runs\":[]\}}" ;;
+    printf '%s\n' "${!var:-{\"total_count\":0,\"check_runs\":[]\}}"
+    # A page walk that fails after printing its first page, as `gh --paginate` does.
+    [ "${TRUNCATE_CHECKS:-}" != "$head" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; } ;;
   *) echo "gh: unstubbed call: $*" >&2; exit 1 ;;
 esac
 GH
@@ -68,7 +70,7 @@ listing() { # check...
 # Two planned heads, each last admitted on the inputs it still has.
 reset_env() {
   : >"$CALLS"
-  unset FAIL_CHECKS
+  unset FAIL_CHECKS TRUNCATE_CHECKS
   export MERGE_ADMISSION_NOW="$NOW"
   export "FP_$SHA_A=$FP_A" "FP_$SHA_B=$FP_B"
   export "CHECKS_$SHA_A=$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" admitted)")")"
@@ -125,6 +127,7 @@ done <<ROWS
 a changed input~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_B" admitted)")")
 no merge-admission check~$(listing)
 a newer check without a record~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" admitted)")" "$(check 503 "$SHA_A" in_progress '' 'Evaluating.')")
+a newer check on a later page~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" admitted)")") $(listing "$(check 503 "$SHA_A" in_progress '' 'Evaluating.')")
 an admitted record on a check still in progress~$(listing "$(check 501 "$SHA_A" in_progress '' "$(record "$FP_A" admitted)")")
 a refused record on a completed check~$(listing "$(check 501 "$SHA_A" completed success "$(record "$FP_A" refused)")")
 a refused record on a check GitHub concluded stale~$(listing "$(check 501 "$SHA_A" completed stale "$(record "$FP_A" refused)")")
@@ -168,6 +171,16 @@ if kept_a; then
   pass "an unreadable merge-admission listing: the head is evaluated"
 else
   fail "an unreadable merge-admission listing: the head is evaluated (rc=$RC, output: $OUT, stderr: $ERR)"
+fi
+# A page walk that fails after its first page could hide the newest check on a later one, so
+# the record read before the failure is no evidence either.
+reset_env
+export TRUNCATE_CHECKS="$SHA_A"
+run
+if kept_a; then
+  pass "a merge-admission listing whose page walk fails after a page: the head is evaluated"
+else
+  fail "a merge-admission listing whose page walk fails after a page: the head is evaluated (rc=$RC, output: $OUT, stderr: $ERR)"
 fi
 for listing_json in 'not json' '{"total_count":1}' '[]'; do
   reset_env
@@ -259,6 +272,15 @@ for bad in 'not json' '{}' "[{\"head_sha\":\"${SHA_A^^}\",\"prs\":[7]}]" "[{\"he
     fail "a malformed plan ($bad) fails with no output (rc=$RC, output: $OUT, stderr: $ERR)"
   fi
 done
+# An empty plan on stdin is no plan: the planner always prints at least `[]`.
+reset_env
+OUT="$(bash "$filter" "$REPO" </dev/null 2>"$tmp/err")"
+RC=$?
+if [ "$RC" -ne 0 ] && [ -z "$OUT" ]; then
+  pass "an empty plan input fails with no output"
+else
+  fail "an empty plan input fails with no output (rc=$RC, output: $OUT, stderr: $(cat "$tmp/err"))"
+fi
 reset_env
 export MERGE_ADMISSION_NOW=soon
 run

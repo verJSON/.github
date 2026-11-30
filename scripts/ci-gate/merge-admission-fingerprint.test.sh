@@ -108,6 +108,7 @@ done <<ROWS
 check-run conclusion~repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100~.check_runs[0].conclusion = "failure"
 check run from an App other than GitHub Actions~repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100~.total_count = 2 | .check_runs += [{"id":9002,"name":"external","status":"in_progress","conclusion":null,"app":{"id":99}}]
 merge-admission check from another App~repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100~.total_count = 2 | .check_runs += [{"id":9003,"name":"merge-admission","status":"completed","conclusion":"success","app":{"id":15368}}]
+differently named check from the merge-admission App~repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100~.total_count = 2 | .check_runs += [{"id":9004,"name":"ai-review","status":"completed","conclusion":"success","app":{"id":$AI_REVIEW_APP_ID}}]
 check-run annotation count~repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100~.check_runs[0].output.annotations_count = 1
 commit status~repos/$REPO/commits/$HEAD_SHA/status?per_page=100~.statuses[0].state = "failure"
 workflow-run attempt~repos/$REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100~.workflow_runs[0].run_attempt = 2
@@ -145,6 +146,35 @@ if [ "$RC" -eq 0 ] && [[ "$OUT" =~ ^[0123456789abcdef]{64}$ ]] && [ "$OUT" != "$
   pass "another pull request at the head changes the digest"
 else
   fail "another pull request at the head changes the digest (rc=$RC, output: $OUT, stderr: $ERR)"
+fi
+
+# Gate R reads every review page, so a review the walk reaches only on a later page counts.
+seed
+fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(cat "$FIX/$(printf '%s' "repos/$REPO/pulls/$PR/reviews?per_page=100" | tr '/?&=' '____')")
+[{\"id\":5002,\"state\":\"APPROVED\",\"commit_id\":\"$HEAD_SHA\",\"body\":\"page two\",\"user\":{\"login\":\"bob\",\"type\":\"User\"}}]"
+run "$REPO" "$HEAD_SHA" "$PR"
+two_pages="$OUT" two_pages_rc="$RC"
+mutate "repos/$REPO/pulls/$PR/reviews?per_page=100" 'if .[0].id == 5002 then .[0].state = "DISMISSED" else . end'
+run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$two_pages_rc" -eq 0 ] && [ "$RC" -eq 0 ] && [[ "$OUT" =~ ^[0123456789abcdef]{64}$ ]] && [ "$OUT" != "$two_pages" ]; then
+  pass "a changed review on a later page changes the digest"
+else
+  fail "a changed review on a later page changes the digest (rc=$two_pages_rc/$RC, output: $two_pages / $OUT, stderr: $ERR)"
+fi
+
+# Each workflows ruleset is read once, however many rules name it; an id that is a prefix of
+# one already read is another ruleset, and its version counts.
+seed
+mutate "repos/$REPO/rules/branches/main" '. += [{"type":"workflows","ruleset_id":2072293,"parameters":{"workflows":[]}}]'
+fixture "repos/$REPO/rulesets/2072293" '{"id":2072293,"updated_at":"2026-11-01T00:00:00Z"}'
+run "$REPO" "$HEAD_SHA" "$PR"
+prefixed="$OUT" prefixed_rc="$RC"
+mutate "repos/$REPO/rulesets/2072293" '.updated_at = "2026-11-30T00:00:00Z"'
+run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$prefixed_rc" -eq 0 ] && [ "$RC" -eq 0 ] && [[ "$OUT" =~ ^[0123456789abcdef]{64}$ ]] && [ "$OUT" != "$prefixed" ]; then
+  pass "a changed workflows ruleset whose id prefixes another changes the digest"
+else
+  fail "a changed workflows ruleset whose id prefixes another changes the digest (rc=$prefixed_rc/$RC, output: $prefixed / $OUT, stderr: $ERR)"
 fi
 
 # The evaluation code is an input too: a stricter assertion must re-evaluate every head.
@@ -233,6 +263,30 @@ reviewer permission~repos/$REPO/collaborators/bob/permission~{}
 workflows ruleset~repos/$REPO/rulesets/20722935~del(.updated_at)
 pull request~repos/$REPO/pulls/$PR~{message: "Not Found"}
 ROWS
+
+# A reviewer login is placed in an API path, so one that is not a login is refused unread.
+seed
+mutate "repos/$REPO/pulls/$PR/reviews?per_page=100" '.[0].user.login = "../../orgs/Verjson"'
+run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "a reviewer login is malformed" <<<"$ERR" && ! grep -q 'collaborators/' "$CALLS"; then
+  pass "a malformed reviewer login prints no digest and is never read"
+else
+  fail "a malformed reviewer login prints no digest and is never read (rc=$RC, output: $OUT, calls: $(cat "$CALLS"), stderr: $ERR)"
+fi
+
+# An empty answer is no record. jq 1.6, which some runners carry, exits 0 on empty input
+# even with -e, so a record that silently drops out would shrink the digest instead.
+for path in "repos/$REPO/pulls/$PR" "repos/$REPO/collaborators/bob/permission" "repos/$REPO/rulesets/20722935" \
+  "repos/$REPO/pulls/$PR/files?per_page=100"; do
+  seed
+  : >"$FIX/$(printf '%s' "$path" | tr '/?&=' '____')"
+  run "$REPO" "$HEAD_SHA" "$PR"
+  if [ "$RC" -eq 1 ] && [ -z "$OUT" ]; then
+    pass "an empty answer for $path prints no digest"
+  else
+    fail "an empty answer for $path prints no digest (rc=$RC, output: $OUT, stderr: $ERR)"
+  fi
+done
 
 # The evaluation code that is part of the digest must be there to be read.
 seed

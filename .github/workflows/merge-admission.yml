@@ -92,8 +92,9 @@ jobs:
           # The filter only shrinks the plan. When it fails, times out, or answers with anything
           # but an array, every planned head is evaluated, as without it.
           if [ "$SWEEP_SKIPS_UNCHANGED" = true ]; then
+            # Silence is no answer: jq 1.6 accepts empty input even under -e.
             if kept="$(timeout 180 bash .gate-trust/scripts/ci-gate/merge-admission-sweep-filter.sh "$REPOSITORY" <<<"$plan")" \
-              && jq -e 'type == "array"' <<<"$kept" >/dev/null 2>&1; then
+              && [ -n "$kept" ] && jq -e 'type == "array"' <<<"$kept" >/dev/null 2>&1; then
               plan="$(jq -c '.' <<<"$kept")"
             else
               echo "::warning::merge-admission sweep could not establish which heads are unchanged, so it evaluates every planned head"
