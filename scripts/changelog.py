@@ -982,17 +982,13 @@ def release_plan(
     selected_names: list[str],
     component: str | None = None,
     prefix: str = "v",
+    *,
+    resume_existing: bool = False,
 ) -> dict[str, object]:
     if SEMVER_PREFIX.fullmatch(prefix) is None:
         raise ChangelogError(
             "version prefix must be v or a lowercase stream name followed by -v"
         )
-    selected = select_release_fragments(
-        repo_root,
-        selected_names,
-        component,
-        allow_empty=True,
-    )
     requested = SEMVER_RELEASE.fullmatch(version) if version else None
     if version and requested is None:
         raise ChangelogError(
@@ -1002,6 +998,32 @@ def release_plan(
         raise ChangelogError(
             f"version namespace {requested['prefix']!r} does not match prefix {prefix!r}"
         )
+    if resume_existing:
+        if requested is None or selected_names:
+            raise ChangelogError("snapshot resume requires an explicit version and no fragment selection")
+        if component is not None and not COMPONENT_NAME.fullmatch(component):
+            raise ChangelogError("component selector is not a valid component name")
+        snapshot = repo_root / "CHANGELOG" / f"{version}.md"
+        if not snapshot.is_file() or snapshot.is_symlink():
+            raise ChangelogError("snapshot resume requires an existing changelog file")
+        return {
+            "bump": None,
+            "bump_rationale": f"Resuming the immutable changelog snapshot for {version}.",
+            "component": component or "",
+            "fragments": [],
+            "previous_release": version,
+            "preview": "",
+            "prefix": prefix,
+            "selected": True,
+            "selection_digest": None,
+            "version": version,
+        }
+    selected = select_release_fragments(
+        repo_root,
+        selected_names,
+        component,
+        allow_empty=True,
+    )
     if not selected:
         return {
             "bump": None,
@@ -1769,6 +1791,10 @@ def parser() -> argparse.ArgumentParser:
     plan_parser.add_argument("--fragment", action="append", default=[])
     plan_parser.add_argument("--component")
     plan_parser.add_argument("--prefix", default="v")
+    plan_parser.add_argument(
+        "--resume-existing", action="store_true",
+        help="resolve an explicit existing snapshot without selecting unreleased fragments",
+    )
     digest_parser = subparsers.add_parser(
         "selection-digest",
         help="print a canonical digest for one release selection",
@@ -1854,6 +1880,7 @@ def main() -> int:
                         args.fragment,
                         component=args.component,
                         prefix=args.prefix,
+                        resume_existing=args.resume_existing,
                     ),
                     sort_keys=True,
                 )

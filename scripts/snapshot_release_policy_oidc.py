@@ -58,39 +58,70 @@ def request(method: str, url: str, bearer: str) -> tuple[int, bytes]:
         return result.status, result.read(MAX_METADATA_BYTES + 1)
 
 
-def token_field(body: bytes, field: str) -> str:
-    result = decode_receipt_json(body, max_bytes=MAX_METADATA_BYTES)
-    value = result.get(field) if isinstance(result, dict) else None
+def token_field(document: object, field: str) -> str:
+    value = document.get(field) if isinstance(document, dict) else None
     if not isinstance(value, str) or not re.fullmatch(r"[!-~]{1,8192}", value):
         raise ReleasePolicyHeld("protected credential response is invalid")
     return value
 
 
+def protected_completion_binding(grant: dict, repository: int, version: str) -> dict:
+    anchor = json.loads(Path(__file__).with_name("snapshot_completion_route.json").read_bytes())
+    if "completion_policy" not in grant:
+        if not re.fullmatch(r"refs/heads/test/1954-policy-broker-[a-z0-9-]+", os.environ.get("GITHUB_REF", "")):
+            raise ReleasePolicyHeld("protected broker completion binding is required")
+        return anchor
+    binding = grant["completion_policy"]
+    scope = ["https://github.com", str(repository), f"refs/tags/{version}", anchor["scope"][3]]
+    if (not isinstance(binding, dict) or set(binding) != anchor.keys() - {"publicKey"}
+            or binding["scope"] != scope or type(binding["ruleset"]) is not int
+            or binding["ruleset"] < 1 or not isinstance(binding["ruleRevision"], str)
+            or not isinstance(binding["tagObject"], str) or not re.fullmatch(r"[0-9a-f]{40}", binding["tagObject"])
+            or any(not isinstance(binding[name], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", binding[name])
+                   for name in ("payloadSha256", "subjectSha256"))
+            or binding["subjectId"] != anchor["subjectId"].split("@", 1)[0] + "@" + binding["subjectSha256"]):
+        raise ReleasePolicyHeld("protected broker completion binding is invalid")
+    return binding | {"publicKey": anchor["publicKey"]}
+
+
 def resolve_brokered_release_policy(
     repository: int, oidc_url: str, oidc_credential: str, *,
-    phase: str | None = None, contract_ref: str = "", completion_policy: dict | None = None,
-) -> SnapshotReleaseMode:
+    phase: str | None = None, contract_ref: str = "", completion_request: tuple[str, str] | None = None,
+) -> tuple[SnapshotReleaseMode, tuple[dict, int] | None]:
     if repository != DEMO_REPOSITORY_ID:
         raise ReleasePolicyHeld("repository has no admitted broker route")
     if phase is not None and phase not in PHASES:
         raise ReleasePolicyHeld("snapshot policy phase is invalid")
     if phase is not None and not re.fullmatch(r"[0-9a-f]{40}", contract_ref):
         raise ReleasePolicyHeld("snapshot policy contract is invalid")
+    if completion_request is not None and (phase not in ("preflight", "publish") or not all(completion_request)):
+        raise ReleasePolicyHeld("authenticated gateway completion and an explicit version are required")
     audience = DEMO_BROKER if phase is None else f"{DEMO_BROKER}/{phase}/{contract_ref}"
     try:
         _, body = request("GET", assertion_endpoint(oidc_url, audience), oidc_credential)
-        assertion = token_field(body, "value")
-        _, grant = request("POST", DEMO_BROKER, assertion)
+        assertion = token_field(decode_receipt_json(body, max_bytes=MAX_METADATA_BYTES), "value")
+        _, body = request("POST", DEMO_BROKER, assertion)
+        grant = decode_receipt_json(body, max_bytes=MAX_METADATA_BYTES)
         policy_token = token_field(grant, "token")
         try:
             def fetch(path: str) -> bytes:
                 return request("GET", GITHUB_API + path, policy_token)[1]
 
             mode = resolve_release_policy(repository, api_get=fetch)
-            if completion_policy is not None:
-                rule = fetch(f"repos/verJSON/demo-repository/rulesets/{completion_policy['ruleset']}")
-                require_frozen_tag(decode_receipt_json(rule, max_bytes=MAX_METADATA_BYTES), completion_policy)
-            return mode
+            if completion_request is None:
+                return mode, None
+            if mode is not SnapshotReleaseMode.AUTHENTICATED_HANDOFF:
+                raise ReleasePolicyHeld("gateway completion requires current authenticated handoff policy")
+            version, evidence = completion_request
+            binding = protected_completion_binding(grant, repository, version)
+            try:
+                completion = verify_completion(evidence, binding, repository=str(repository), version=version,
+                                               now=int(time.time()))
+                rule = fetch(f"repos/verJSON/demo-repository/rulesets/{binding['ruleset']}")
+                require_frozen_tag(decode_receipt_json(rule, max_bytes=MAX_METADATA_BYTES), binding)
+            except ReceiptError as error:
+                raise ReleasePolicyHeld(str(error)) from error
+            return mode, completion
         finally:
             status, _ = request("DELETE", GITHUB_API + "installation/token", policy_token)
             if status != 204:
@@ -110,23 +141,18 @@ def main() -> int:
     try:
         if not re.fullmatch(r"[1-9][0-9]{0,18}", repository):
             raise ReleasePolicyHeld("dispatch repository ID is invalid")
-        policy = None
+        completion_request = None
         if completion:
-            policy = json.loads(Path(__file__).with_name("snapshot_completion_route.json").read_bytes())
-            snapshot, expires = verify_completion(
-                os.environ.get("GATEWAY_COMPLETION", ""), policy, repository=repository,
-                version=os.environ.get("RELEASE_VERSION", ""), now=int(time.time()),
-            )
-        mode = resolve_brokered_release_policy(
+            completion_request = (os.environ.get("RELEASE_VERSION", ""), os.environ.get("GATEWAY_COMPLETION", ""))
+        mode, verified = resolve_brokered_release_policy(
             int(repository), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""),
             os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""),
             phase=args[1] if len(args) == 3 else None,
             contract_ref=args[2] if len(args) == 3 else "",
-            completion_policy=policy,
+            completion_request=completion_request,
         )
-        if completion:
-            if mode is not SnapshotReleaseMode.AUTHENTICATED_HANDOFF:
-                raise ReleasePolicyHeld("gateway completion requires current authenticated handoff policy")
+        if verified is not None:
+            snapshot, expires = verified
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as output:
                 output.write(f"tag_object={snapshot['tagObject']}\nsnapshot_commit={snapshot['snapshotCommit']}\n"
                              f"completion_expires={expires}\n")

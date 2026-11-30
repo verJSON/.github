@@ -73,7 +73,7 @@ jobs:
               raise SystemExit("Invalid immutable snapshot policy contract")
           # The caller supplies a ref. Only these audited bytes execute with OIDC.
           audited = {
-                  "snapshot_release_policy_oidc.py": "bfafcf29a09f7fcadd26fe8d87e61ea0fac8dfbfaaad8412ab6bd47458cfcf66",
+                  "snapshot_release_policy_oidc.py": "1dd5d23a0919c87114c34439a768fe6a54aaa85d6ce8b20c8ef8431a73b906d5",
                   "snapshot_release_policy.py": "8476c79151fc74f743603453f4b6267f1473d29eeb5aab71ebad3c5b853451fd",
                   "snapshot_receipt_inspect.py": "2bb2a51ab28fc6bdbae1daf6b562c7420699266396ce0a9989b2018304ced71a",
                   "snapshot_gateway_completion.py": "e2be79e23e2342b287e1562cbb6109a6b9cd30b12b2730dab5bc22d353507a2e",

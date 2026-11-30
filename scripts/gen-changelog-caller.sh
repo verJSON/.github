@@ -1176,11 +1176,13 @@ EOF
 }
 
 release_snapshot_publish_job() {
-  local completion="" checkout_ref="" policy_attempt
+  local completion="" checkout_ref="" write_env="" write_deadline="" policy_attempt
   policy_attempt="$(snapshot_policy_attempt_step publish)" || return
   if [ "$require_downstream_completion" = true ]; then
     completion="$(snapshot_completion_binding_step publish)"
     checkout_ref=refs/tags/
+    write_env='          COMPLETION_EXPIRES: ${{ needs.policy-publish.outputs.completion_expires }}'
+    write_deadline='            test "$(date +%s)" -lt "$COMPLETION_EXPIRES" || { echo "::error::Gateway completion expired before the GitHub Release write."; exit 1; }'
   fi
   cat <<EOF
   publish:
@@ -1209,7 +1211,8 @@ ${completion:+${completion}
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           VERSION: \${{ needs.verify.outputs.version }}
-        run: |
+${write_env:+${write_env}
+}        run: |
           # RESTART_SAFE_GH_RELEASE_BEGIN
           snapshot="CHANGELOG/\$VERSION.md"
           notes="\$snapshot"
@@ -1235,9 +1238,11 @@ ${completion:+${completion}
           if [ -n "\$existing_tag" ]; then
             [ "\$existing_tag" = "\$VERSION" ] \\
               || { echo "::error::GitHub Release lookup returned unexpected tag '\$existing_tag'."; exit 1; }
-            gh release edit "\$VERSION" --notes-file "\$notes"
+${write_deadline:+${write_deadline}
+}            gh release edit "\$VERSION" --notes-file "\$notes"
           else
-            gh release create "\$VERSION" --verify-tag --notes-file "\$notes"
+${write_deadline:+${write_deadline}
+}            gh release create "\$VERSION" --verify-tag --notes-file "\$notes"
           fi
           # RESTART_SAFE_GH_RELEASE_END
 EOF
@@ -2660,8 +2665,10 @@ emit_release_snapshot() {
   # truncated in silence.
   local verify_dependency_steps snapshot_job preflight_policy publish_policy preflight_attempt
   local completion_input="" historical_ref="" historical_binding=""
+  local plan_step="$release_plan_step"
   if [ "$require_downstream_completion" = true ]; then
     historical_ref=refs/tags/
+    plan_step="${plan_step/release-plan --repo-root/release-plan --resume-existing --repo-root}"
     historical_binding="$(snapshot_completion_binding_step preflight)"
     completion_input="$(cat <<'EOF'
       gateway_completion:
@@ -2838,7 +2845,7 @@ ${release_head_binding_step}
           ref: ${ref}
           path: .changelog-contract
           persist-credentials: false
-${release_plan_step}
+${plan_step}
       - name: Resolve restart-safe release state
         id: release-state
         # The step clears shell startup, loader, and Git settings that could alter this lookup.
@@ -5178,6 +5185,7 @@ APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256 = {
     "release-node": "a7ec0ee88d55aa76b082522e210a5faa9eeab3aeaa101af6a984c5e50eb0bfe7",
     "release-artifact": "e00e288ecc4cd105b62d676db86ea13f19a91c7ed30bfd5b8be496a9b7cef6ee",
     "release-snapshot": "e00e288ecc4cd105b62d676db86ea13f19a91c7ed30bfd5b8be496a9b7cef6ee",
+    "release-snapshot-resume": "3729056169e776a651564ba2f0b9e032a9ffbe398858fa71006b3401e26afc64",
 }
 EXPECTED_RELEASE_STATE_ENV = {
     "VERSION": "${{ steps.release-version.outputs.version }}",
@@ -6324,6 +6332,22 @@ if completion_required:
         'test "$(date +%s)" -lt "$COMPLETION_EXPIRES"',
     ))):
         problems.append("historical verification must bind the approved gateway completion")
+    publish_notes = named_step("Publish the snapshot release notes", "publish")
+    publish_env = step_mapping_values(publish_notes, "env") if publish_notes is not None else None
+    publish_lines = [line.strip() for line in (run_body(publish_notes) or "").splitlines()]
+    publish_pairs = set(zip(publish_lines, publish_lines[1:]))
+    deadline_guard = (
+        'test "$(date +%s)" -lt "$COMPLETION_EXPIRES" || '
+        '{ echo "::error::Gateway completion expired before the GitHub Release write."; exit 1; }'
+    )
+    if (not publish_env or publish_env.get("COMPLETION_EXPIRES") !=
+        "${{ needs.policy-publish.outputs.completion_expires }}" or any(
+            (deadline_guard, command) not in publish_pairs for command in (
+                'gh release edit "$VERSION" --notes-file "$notes"',
+                'gh release create "$VERSION" --verify-tag --notes-file "$notes"',
+            )
+        )):
+        problems.append("snapshot publication must check gateway completion expiry before each Release write")
 if has_ci_assert:
     expected_verification_step_identities.append(
         ("Assert required CI on the release head", "")
@@ -6517,11 +6541,8 @@ else:
 preacquisition_digest = hashlib.sha256(
     "\n".join(preacquisition_steps).encode()
 ).hexdigest()
-if (
-    release_mode not in APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256
-    or preacquisition_digest
-    != APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256.get(release_mode)
-):
+preacquisition_profile = "release-snapshot-resume" if completion_required else release_mode
+if preacquisition_digest != APPROVED_RELEASE_PREACQUISITION_STEPS_SHA256.get(preacquisition_profile):
     problems.append(
         "contains an unapproved verify step before credentialed dependency installation "
         f"(#1717): {release_mode} pre-credential step digest {preacquisition_digest}"
@@ -7607,7 +7628,11 @@ PY
   grep -qF 'selection-digest: ${{ steps.release-version.outputs.selection-digest }}' \
     <<<"$verify_job" \
     || fail "$release_workflow does not propagate the resolved selection digest"
-  grep -qF 'release-plan --repo-root "$GITHUB_WORKSPACE"' \
+  release_plan_command='release-plan --repo-root "$GITHUB_WORKSPACE"'
+  if [ "$EXPECTED_DOWNSTREAM_COMPLETION_REQUIRED" = true ]; then
+    release_plan_command='release-plan --resume-existing --repo-root "$GITHUB_WORKSPACE"'
+  fi
+  grep -qF "$release_plan_command" \
     <<<"$verify_job" \
     || fail "$release_workflow does not resolve the version with the pinned release-plan engine"
   grep -qF 'GITHUB_STEP_SUMMARY' <<<"$verify_job" \

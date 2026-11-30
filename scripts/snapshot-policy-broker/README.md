@@ -33,6 +33,14 @@ with the reviewed canonical commit and set `workflow` to the admitted caller
 path when it differs from `snapshot-handoff-demo.yml`. Use the HTTPS endpoint
 above as the base audience. Each reusable policy phase appends its name and
 the immutable contract SHA to the signed audience.
+For a fresh completion run on demo `main`, set `ref` to `refs/heads/main`,
+`workflow` to `verJSON/demo-repository/.github/workflows/release.yml`, and
+`sha` to the exact admitted caller commit. Set `completion_policy` to the
+reviewed committed publication binding with `scope`, `subjectId`,
+`subjectSha256`, `payloadSha256`, `tagObject`, `ruleset`, and `ruleRevision`.
+The canonical contract supplies the gateway public key and verifies that the
+binding uses the pinned destination and subject namespace. The main profile
+only grants access to the preflight and publish phases.
 The installer checks the isolated Nexus container, installs the services, and
 restarts the signer and gateway so a route update takes effect. Stop the
 gateway and signer socket to withdraw service. Preserve the ledger through

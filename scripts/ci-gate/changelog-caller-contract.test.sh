@@ -1239,13 +1239,14 @@ grep -q "CONTRACT_REF=\"$sha\"" "$emitted" \
 # Implementation digests are exempt, and only they: CONTRACT_SHA256,
 # ADR_INDEX_SHA256 and ADR_INDEX_TEST_SHA256 pin code that is executed, and
 # EXPECTED_CODEOWNERS_SHA256 pins a generated member of the adopter set
-# (ADR 0210), and #1712 pins the restart-safe release-state script per mode.
+# (ADR 0210), and the release-mode maps pin the release-state and
+# pre-credential verification scripts.
 # None of those code hashes changes with a release. The shape this guards
 # against is an assertion pinned to repository CONTENT — a released entry's
 # hash — which every release
 # invalidates (#304, #309).
 grep -vE '^(CONTRACT_SHA256|ADR_INDEX_SHA256|ADR_INDEX_TEST_SHA256|EXPECTED_CODEOWNERS_SHA256)="[0-9a-f]{64}"$' "$emitted" \
-  | grep -vE '^[[:space:]]+"release-(node|artifact|snapshot)": "[0-9a-f]{64}",$' \
+  | grep -vE '^[[:space:]]+"release-(node|artifact|snapshot|snapshot-resume)": "[0-9a-f]{64}",$' \
   | grep -E '[0-9a-f]{64}' >/dev/null \
   && fail "emitted test hardcodes a content hash of a released entry" \
   || pass "no hashed released entries (a release adds sections)"

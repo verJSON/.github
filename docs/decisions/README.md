@@ -14,6 +14,7 @@ Reverse-chronological index of org-level decisions.
 |---|------|----------|
 | [0337](0337-dotgithub-2318-resume-arb/README.md) | 2026-11-30 | Archive the managed snapshot resume delivery board |
 | [0336](0336-dotgithub-2318-delivery-arb/README.md) | 2026-11-30 | Archive the fresh snapshot route delivery board |
+| [0335](0335-brokered-snapshot-completion-binding/README.md) | 2026-11-30 | Broker exact completion bindings for fresh demo snapshots |
 | [0334](0334-dotgithub-2304-delivery-arb/README.md) | 2026-11-30 | Archive the release snapshot delivery board |
 | [0333](0333-verjson-cli-439-unsealer-transit-delivery-arb/README.md) | 2026-11-30 | Delivery ARB archive for verjson-cli#439 unsealer transit key and seal token |
 | [0332](0332-verjson-cli-437-unsealer-initialization-delivery-arb/README.md) | 2026-11-29 | Delivery ARB archive for verjson-cli#437 unsealer initialization |
