@@ -76,7 +76,7 @@ output=$(bash "$scratch/section-6" demo 2>&1) || rc=$?
 [[ $(refs "$dest") == "$before" ]]
 
 # Ref-policy refusals: exit 3 with the reason, before any push or ref map change.
-for fixture in moved-tag deleted-tag rewound-default; do
+for fixture in moved-tag deleted-tag rewound-default missing-default; do
   arrange "$fixture"
   git -C "$build" tag -a -m release v1 main
   git -C "$build" push -q "$scratch/$fixture/github.git" v1
@@ -94,12 +94,17 @@ for fixture in moved-tag deleted-tag rewound-default; do
       git -C "$build" switch -q --orphan other && git -C "$build" commit -q --allow-empty -m other
       git -C "$build" push -q --force "$scratch/$fixture/github.git" other:main
       expected='REFUSE demo: main on GitHub is not a fast-forward of GitLab'"'"'s' ;;
+    missing-default)
+      git -C "$scratch/$fixture/github.git" symbolic-ref HEAD refs/heads/side
+      git -C "$scratch/$fixture/github.git" update-ref -d refs/heads/main
+      expected='REFUSE demo: default branch main is missing on GitHub' ;;
   esac
   before=$(refs "$dest"); map=$(cat "$FIXTURE_WORK/demo.sync.refs"); rc=0
   output=$(bash "$scratch/section-6" demo 2>&1) || rc=$?
   [[ $rc == 3 ]] && grep -qxF "$expected" <<<"$output" \
     || { echo "$fixture was not refused: $rc $output" >&2; exit 1; }
-  [[ $(refs "$dest") == "$before" && $(cat "$FIXTURE_WORK/demo.sync.refs") == "$map" ]]
+  [[ $(refs "$dest") == "$before" && $(cat "$FIXTURE_WORK/demo.sync.refs") == "$map" ]] \
+    || { echo "$fixture changed GitLab refs or the ref map" >&2; exit 1; }
 done
 
 fixture=deleted-branch; arrange "$fixture"

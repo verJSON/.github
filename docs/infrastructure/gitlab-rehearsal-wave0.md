@@ -1398,7 +1398,7 @@ gl -X DELETE personal_access_tokens/self >/dev/null 2>&1 || true
 # Only an HTTP 401 proves revocation. Any other answer leaves the token's state unknown.
 rc=0; gl personal_access_tokens/self >/dev/null 2>"$WORK/revoke.err" || rc=$?
 if [ "$rc" = 0 ] || ! grep -q '(HTTP 401)' "$WORK/revoke.err"; then
-  echo 'FAIL: the operator token still answers or its state is unknown; revoke it in the UI and record it' >&2
+  echo 'FAIL: the operator token still answers or its state is unknown; revoke it in the UI, run glab auth logout, and record it' >&2
   exit 1
 fi
 echo 'REVOKED: the operator token (GitLab answers HTTP 401)'

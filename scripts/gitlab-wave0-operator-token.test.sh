@@ -72,4 +72,13 @@ for scenario in accepted other-token different-token inactive other-user not-adm
       [[ $rc != 0 && $output == *'FAIL: the operator token still answers or its state is unknown'* ]] ;;
   esac || { echo "Unexpected revocation outcome for $scenario: $rc $output" >&2; exit 1; }
 done
+# Every runbook block that writes to GitLab through glab checks the token before its first
+# write, so no block can act on a credential §2.1 did not record.
+unguarded=$(awk '
+  /^\x60\x60\x60sh$/ { block = 1; start = NR; guarded = 0; next }
+  block && /^\x60\x60\x60$/ { block = 0; next }
+  block && /^operator_token_ok( record)? \|\| / { guarded = 1 }
+  block && /(^|[^_[:alnum:]])gl -X / && !guarded { print start; block = 0 }' "$runbook")
+[[ -z $unguarded ]] || { echo "GitLab write blocks without operator_token_ok, starting at lines: $unguarded" >&2; exit 1; }
+[[ $(grep -c '^operator_token_ok' "$runbook") -ge 6 ]]
 printf 'Wave 0 operator token tests passed\n'
