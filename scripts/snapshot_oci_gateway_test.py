@@ -2,17 +2,20 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import hashlib
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import sqlite3
 import tempfile
+from threading import Thread
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from snapshot_handoff import VerifiedSnapshotHandoff
-from snapshot_oci_gateway import CONFIG, MANIFEST, NexusImage, OCIReader, accepts_manifest, basic
+from snapshot_oci_gateway import CONFIG, MANIFEST, NexusImage, OCIReader, OCIRequest, accepts_manifest, basic
 from snapshot_publication import PublicationHeld, SnapshotPublicationStore
 
 
@@ -121,6 +124,28 @@ class SnapshotOciGatewayTest(unittest.TestCase):
     def test_exact_media_type_restriction_overrides_wildcard(self):
         self.assertFalse(accepts_manifest(f"{MANIFEST};q=0, */*"))
         self.assertTrue(accepts_manifest(f"application/json, {MANIFEST};q=0.5"))
+
+    def test_reads_all_accept_fields_sent_by_oci_clients(self):
+        self.store.publish(self.store.claim(self.receipt, owner="publisher"))
+        with (patch.object(self.origin, "_get", return_value=self.body),
+              ThreadingHTTPServer(("127.0.0.1", 0), OCIRequest) as server):
+            server.reader = self.reader
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            connection = HTTPConnection(*server.server_address, timeout=5)
+            try:
+                connection.putrequest("GET", self.tag_path)
+                connection.putheader("Authorization", basic("reader", "example"))
+                connection.putheader("Accept", "application/vnd.docker.distribution.manifest.v2+json")
+                connection.putheader("Accept", MANIFEST)
+                connection.endheaders()
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), self.body)
+            finally:
+                connection.close()
+                server.shutdown()
+                thread.join()
 
 
 if __name__ == "__main__":

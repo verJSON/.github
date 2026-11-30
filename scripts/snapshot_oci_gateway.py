@@ -160,7 +160,8 @@ class OCIRequest(BaseHTTPRequestHandler):
             self._reply(200, b"{}")
             return
         try:
-            resolved = self.server.reader.read(self.path, self.headers.get("Accept"))
+            accepted = self.headers.get_all("Accept")
+            resolved = self.server.reader.read(self.path, ",".join(accepted) if accepted else None)
         except LookupError:
             self._reply(406)
             return
