@@ -1,20 +1,26 @@
-"""Serve the committed OCI tag for one isolated, layerless Nexus pilot image."""
+"""Serve the committed OCI tag for one isolated Nexus image."""
 from __future__ import annotations
 
 import base64
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 import hmac
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import re
+from shutil import copyfileobj
 import sqlite3
 import subprocess
 import sys
-from threading import Thread
+from tempfile import TemporaryFile
+from threading import BoundedSemaphore, Thread
 import time
+from typing import BinaryIO
 
 from snapshot_gateway_completion import encode, sign_completion
 from snapshot_publication import PublicationHeld, SnapshotPublicationStore
@@ -24,7 +30,12 @@ from snapshot_receipt_inspect import ReceiptError, decode_receipt_json
 
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 CONFIG = "application/vnd.oci.image.config.v1+json"
+LAYER_TYPES = frozenset("application/vnd.oci.image.layer.v1.tar" + suffix for suffix in ("", "+gzip", "+zstd"))
 MAX_OBJECT = 65536
+MAX_LAYER_BYTES = 2 * 1024**3
+MAX_IMAGE_BYTES = 4 * 1024**3
+ORIGIN_READ_SECONDS = 120
+BLOB_TRANSFERS = 4
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REPOSITORY = re.compile(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*")
 TAG = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}")
@@ -46,17 +57,27 @@ def accepts_manifest(accept: str) -> bool:
 
 
 class NexusImage:
-    def __init__(self, host: str, port: int, repository: str, digest: str, authorization: str) -> None:
+    def __init__(self, host: str, port: int, repository: str, digest: str, authorization: str, *,
+                 max_layer_bytes: int = 0, max_image_bytes: int = 0) -> None:
         if (not IPv4Address(host).is_private or type(port) is not int or not 1 <= port <= 65535
                 or not REPOSITORY.fullmatch(repository) or not DIGEST.fullmatch(digest)):
             raise ValueError("invalid isolated Nexus image route")
+        if (type(max_layer_bytes) is not int or not 0 <= max_layer_bytes <= MAX_LAYER_BYTES
+                or type(max_image_bytes) is not int or not 0 <= max_image_bytes <= MAX_IMAGE_BYTES
+                or bool(max_layer_bytes) != bool(max_image_bytes) or max_layer_bytes > max_image_bytes):
+            raise ValueError("invalid protected Nexus image limits")
         self.host, self.port = host, port
         self.path = f"/v2/{repository}"
         self.digest = digest
         self.authorization = authorization
+        self.max_layer_bytes, self.max_image_bytes = max_layer_bytes, max_image_bytes
+        self.blob_slots = BoundedSemaphore(BLOB_TRANSFERS)
 
-    def _get(self, resource: str, digest: str, media_type: str) -> bytes:
+    def _download(self, resource: str, digest: str, media_type: str, limit: int,
+                  target: BinaryIO | None, deadline: float) -> int:
         connection = HTTPConnection(self.host, self.port, timeout=5)
+        checksum = sha256()
+        size = 0
         try:
             connection.request("GET", f"{self.path}/{resource}/{digest}", headers={
                 "Authorization": self.authorization, "Accept": media_type,
@@ -66,38 +87,89 @@ class NexusImage:
                 raise PublicationHeld("Nexus object is unavailable at the authorized digest")
             if resource == "manifests" and response.getheader("Content-Type", "").split(";")[0] != media_type:
                 raise PublicationHeld("Nexus returned an unexpected manifest type")
-            body = response.read(MAX_OBJECT + 1)
+            while time.monotonic() < deadline:
+                chunk = response.read1(min(MAX_OBJECT, limit - size + 1))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > limit:
+                    raise PublicationHeld("Nexus object exceeds its authorized size")
+                checksum.update(chunk)
+                if target is not None:
+                    target.write(chunk)
+            if time.monotonic() >= deadline:
+                raise PublicationHeld("Nexus object verification exceeded its deadline")
         finally:
             connection.close()
-        if len(body) > MAX_OBJECT or "sha256:" + sha256(body).hexdigest() != digest:
+        if "sha256:" + checksum.hexdigest() != digest:
             raise PublicationHeld("Nexus object bytes differ from the authorized digest")
-        return body
+        return size
 
-    def manifest(self) -> tuple[bytes, str, int]:
+    def _get(self, resource: str, digest: str, media_type: str) -> bytes:
+        with BytesIO() as body:
+            self._download(resource, digest, media_type, MAX_OBJECT, body, time.monotonic() + ORIGIN_READ_SECONDS)
+            return body.getvalue()
+
+    @staticmethod
+    def _descriptor(value: object, media_types: frozenset[str], maximum: int) -> tuple[str, int]:
+        if (not isinstance(value, dict) or not isinstance(value.get("mediaType"), str)
+                or value["mediaType"] not in media_types or "urls" in value or "data" in value
+                or not isinstance(value.get("digest"), str) or not DIGEST.fullmatch(value["digest"])
+                or type(value.get("size")) is not int or not 0 < value["size"] <= maximum):
+            raise PublicationHeld("Nexus manifest has an unauthorized OCI descriptor")
+        return value["digest"], value["size"]
+
+    def manifest(self) -> tuple[bytes, dict[str, int]]:
         body = self._get("manifests", self.digest, MANIFEST)
         data = decode_receipt_json(body, max_bytes=MAX_OBJECT)
-        if (not isinstance(data, dict) or data.get("schemaVersion") != 2
-                or data.get("mediaType") != MANIFEST or data.get("layers") != []):
-            raise PublicationHeld("Nexus pilot requires a layerless OCI manifest")
-        config = data.get("config")
-        if (not isinstance(config, dict) or config.get("mediaType") != CONFIG
-                or not isinstance(config.get("digest"), str) or not DIGEST.fullmatch(config["digest"])
-                or type(config.get("size")) is not int or not 0 < config["size"] <= MAX_OBJECT):
-            raise PublicationHeld("Nexus manifest has an invalid image config")
-        return body, config["digest"], config["size"]
+        if (not isinstance(data, dict) or type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 2
+                or data.get("mediaType") != MANIFEST or not isinstance(data.get("layers"), list)
+                or "artifactType" in data or "subject" in data):
+            raise PublicationHeld("Nexus route requires a single OCI image manifest")
+        config_digest, config_size = self._descriptor(data.get("config"), frozenset({CONFIG}), MAX_OBJECT)
+        descriptors = {config_digest: config_size}
+        size = config_size
+        for layer in data["layers"]:
+            layer_digest, layer_size = self._descriptor(layer, LAYER_TYPES, self.max_layer_bytes)
+            if layer_digest == config_digest or descriptors.setdefault(layer_digest, layer_size) != layer_size:
+                raise PublicationHeld("Nexus manifest has conflicting OCI descriptors")
+            size += layer_size
+        if self.max_image_bytes and size > self.max_image_bytes:
+            raise PublicationHeld("Nexus manifest exceeds its protected image size")
+        return body, descriptors
 
-    def blob(self, digest: str, size: int) -> bytes:
-        body = self._get("blobs", digest, "application/octet-stream")
-        if len(body) != size:
-            raise PublicationHeld("Nexus config size differs from the authorized manifest")
-        return body
+    def _verify_blob(self, digest: str, size: int, target: BinaryIO | None, deadline: float) -> None:
+        actual = self._download("blobs", digest, "application/octet-stream", size, target, deadline)
+        if actual != size:
+            raise PublicationHeld("Nexus blob size differs from the authorized manifest")
+
+    @contextmanager
+    def blob(self, digest: str, size: int, *, include_body: bool) -> Iterator[BinaryIO | None]:
+        if not self.blob_slots.acquire(blocking=False):
+            raise PublicationHeld("Nexus blob transfer capacity reached")
+        try:
+            # Keep the request slot through delivery to bound aggregate temporary disk use.
+            with ExitStack() as files:
+                body = files.enter_context(TemporaryFile()) if include_body else None
+                self._verify_blob(digest, size, body, time.monotonic() + ORIGIN_READ_SECONDS)
+                if body is not None:
+                    body.seek(0)
+                yield body
+        finally:
+            self.blob_slots.release()
 
     def check_staged(self) -> None:
+        if not self.blob_slots.acquire(blocking=False):
+            raise PublicationHeld("Nexus blob transfer capacity reached")
         try:
-            _, digest, size = self.manifest()
-            self.blob(digest, size)
+            _, descriptors = self.manifest()
+            deadline = time.monotonic() + ORIGIN_READ_SECONDS
+            for digest, size in descriptors.items():
+                self._verify_blob(digest, size, None, deadline)
         except HTTPException as error:
             raise PublicationHeld("Nexus did not return a complete staged object") from error
+        finally:
+            self.blob_slots.release()
 
 
 class OCIReader:
@@ -110,27 +182,37 @@ class OCIReader:
         self.publisher, self.origin, self.tag = publisher, origin, tag
         self.authorization = authorization.encode("ascii")
 
-    def read(self, path: str, accept: str | None) -> tuple[bytes, str, str] | None:
+    @contextmanager
+    def read(
+        self, path: str, accept: str | None, *, include_body: bool = True,
+    ) -> Iterator[tuple[int, str, str, BinaryIO | None] | None]:
         if not path.startswith(self.origin.path + "/"):
-            return None
+            yield None
+            return
         resource, _, reference = path.removeprefix(self.origin.path + "/").partition("/")
         if resource == "manifests" and reference not in (self.tag, self.origin.digest):
-            return None
+            yield None
+            return
         if resource not in ("manifests", "blobs") or (resource == "blobs" and not DIGEST.fullmatch(reference)):
-            return None
+            yield None
+            return
         published = self.publisher.store.lookup(self.publisher.scope_text, self.publisher.payload)
         if published is None:
-            return None
+            yield None
+            return
         if published["manifest"]["subjectSha256"] != self.origin.digest:
             raise PublicationHeld("committed subject differs from the protected route")
         if resource == "manifests" and accept is not None and not accepts_manifest(accept):
             raise LookupError("OCI manifest type is unacceptable")
-        body, digest, size = self.origin.manifest()
+        body, descriptors = self.origin.manifest()
         if resource == "manifests":
-            return body, MANIFEST, self.origin.digest
-        if reference == digest:
-            return self.origin.blob(digest, size), "application/octet-stream", digest
-        return None
+            with BytesIO(body) as stream:
+                yield len(body), MANIFEST, self.origin.digest, stream if include_body else None
+        elif reference in descriptors:
+            with self.origin.blob(reference, descriptors[reference], include_body=include_body) as stream:
+                yield descriptors[reference], "application/octet-stream", reference, stream
+        else:
+            yield None
 
 
 class OCIRequest(BaseHTTPRequestHandler):
@@ -139,12 +221,12 @@ class OCIRequest(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def _reply(self, status, body=b"", media_type="application/json", digest=None):
+    def _reply(self, status, body=b"", media_type="application/json", digest=None, size=None):
         self.send_response(status)
         self.send_header("Docker-Distribution-API-Version", "registry/2.0")
         self.send_header("Cache-Control", "private, no-store")
         self.send_header("Content-Type", media_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(body) if size is None else size))
         if status == 401:
             self.send_header("WWW-Authenticate", 'Basic realm="snapshot-nonprod"')
         if digest is not None:
@@ -161,19 +243,25 @@ class OCIRequest(BaseHTTPRequestHandler):
         if self.path == "/v2/":
             self._reply(200, b"{}")
             return
-        try:
-            accepted = self.headers.get_all("Accept")
-            resolved = self.server.reader.read(self.path, ",".join(accepted) if accepted else None)
-        except LookupError:
-            self._reply(406)
-            return
-        except (PublicationHeld, ReceiptError, OSError, HTTPException, sqlite3.Error):
-            self._reply(503)
-            return
-        if resolved is None:
-            self._reply(404)
-            return
-        self._reply(200, *resolved)
+        with ExitStack() as resources:
+            try:
+                accepted = self.headers.get_all("Accept")
+                resolved = resources.enter_context(self.server.reader.read(
+                    self.path, ",".join(accepted) if accepted else None, include_body=self.command == "GET",
+                ))
+            except LookupError:
+                self._reply(406)
+                return
+            except (PublicationHeld, ReceiptError, OSError, HTTPException, sqlite3.Error):
+                self._reply(503)
+                return
+            if resolved is None:
+                self._reply(404)
+                return
+            size, media_type, digest, stream = resolved
+            self._reply(200, media_type=media_type, digest=digest, size=size)
+            if stream is not None:
+                copyfileobj(stream, self.wfile, length=MAX_OBJECT)
 
     do_HEAD = do_GET
 
@@ -181,11 +269,15 @@ class OCIRequest(BaseHTTPRequestHandler):
 def main(route: Path, state: Path, witness: Path, credentials: Path) -> None:
     config = json.loads((route / "oci.json").read_bytes())
     secrets = json.loads((credentials / "oci-reader").read_bytes())
+    username = config.get("nexusUser", "snapshot-1954-reader")
     if (not re.fullmatch(r"[0-9a-f]{64}", secrets["gatewayPassword"])
-            or not secrets["nexusPassword"] or secrets["nexusUser"] != "snapshot-1954-reader"):
+            or not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", username)
+            or not isinstance(secrets["nexusPassword"], str) or not secrets["nexusPassword"]
+            or secrets["nexusUser"] != username):
         raise ValueError("invalid independent OCI reader credentials")
     origin = NexusImage(config["host"], config["port"], config["repository"], config["digest"],
-                        basic(secrets["nexusUser"], secrets["nexusPassword"]))
+                        basic(username, secrets["nexusPassword"]),
+                        max_layer_bytes=config.get("maxLayerBytes", 0), max_image_bytes=config.get("maxImageBytes", 0))
     store = SnapshotPublicationStore(state / "publication.db", witness=witness)
     def check_staged_and_clock() -> None:
         origin.check_staged()

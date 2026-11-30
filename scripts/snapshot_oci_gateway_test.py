@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
@@ -12,15 +13,24 @@ from threading import Thread
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from snapshot_handoff import VerifiedSnapshotHandoff
-from snapshot_oci_gateway import CONFIG, MANIFEST, NexusImage, OCIReader, OCIRequest, accepts_manifest, basic
+from snapshot_oci_gateway import CONFIG, MANIFEST, MAX_OBJECT, NexusImage, OCIReader, OCIRequest, accepts_manifest, basic
 from snapshot_publication import PublicationHeld, SnapshotPublicationStore
 
 
 def digest(body):
     return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+def nexus_connection(body, *, requested_digest=None, media_type=MANIFEST):
+    response = Mock(status=200, read1=Mock(wraps=BytesIO(body).read1))
+    headers = {"Docker-Content-Digest": requested_digest or digest(body), "Content-Type": media_type}
+    response.getheader.side_effect = lambda key, default=None: headers.get(key, default)
+    connection = Mock()
+    connection.getresponse.return_value = response
+    return connection
 
 
 class SnapshotOciGatewayTest(unittest.TestCase):
@@ -47,7 +57,15 @@ class SnapshotOciGatewayTest(unittest.TestCase):
             snapshot={"repositoryId": "123", "tagRef": "refs/tags/v1", "tagObject": "3" * 40},
         )
         self.set_policy("pilot-1", 1)
-        self.origin = NexusImage("172.18.0.2", 5000, "demo/image", self.expected_digest, basic("nexus", "example"))
+        self.configure_reader()
+        self.tag_path = "/v2/demo/image/manifests/v1"
+
+    def configure_reader(self, **limits):
+        self.expected_digest = digest(self.body)
+        self.receipt = replace(self.receipt, subject_id=f"oci:demo/image@{self.expected_digest}",
+                               subject_sha256=self.expected_digest)
+        self.origin = NexusImage("172.18.0.2", 5000, "demo/image", self.expected_digest, basic("nexus", "example"),
+                                 **limits)
         publisher = SimpleNamespace(
             store=self.store, payload=self.receipt.payload_sha256,
             scope_text=json.dumps(self.receipt.publication_scope, separators=(",", ":")),
@@ -55,7 +73,19 @@ class SnapshotOciGatewayTest(unittest.TestCase):
                                      subject_sha256=self.expected_digest),
         )
         self.reader = OCIReader(publisher, self.origin, "v1", basic("reader", "example"))
-        self.tag_path = "/v2/demo/image/manifests/v1"
+
+    def add_layer(self, *, size=None, **descriptor_fields):
+        layer = b"layer" * 20000
+        manifest = json.loads(self.body)
+        descriptor = {
+            "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+            "digest": digest(layer),
+            "size": size if size is not None else len(layer),
+        } | descriptor_fields
+        manifest["layers"].append(descriptor)
+        self.body = json.dumps(manifest).encode()
+        self.configure_reader(max_layer_bytes=2 * len(layer), max_image_bytes=3 * len(layer))
+        return layer
 
     def set_policy(self, revision, generation):
         self.store.set_policy(self.receipt.publication_scope, revision=revision, generation=generation,
@@ -64,23 +94,122 @@ class SnapshotOciGatewayTest(unittest.TestCase):
     def test_uncommitted_tag_and_digest_never_reach_nexus(self):
         self.store.claim(self.receipt, owner="publisher")
         with patch.object(self.origin, "_get") as fetch:
-            self.assertIsNone(self.reader.read(self.tag_path, MANIFEST))
-            self.assertIsNone(self.reader.read(f"/v2/demo/image/manifests/{self.expected_digest}", MANIFEST))
+            for reference in (self.tag_path, f"/v2/demo/image/manifests/{self.expected_digest}"):
+                with self.reader.read(reference, MANIFEST) as result:
+                    self.assertIsNone(result)
         fetch.assert_not_called()
 
     def test_committed_tag_and_associated_config_resolve_by_digest(self):
         self.store.publish(self.store.claim(self.receipt, owner="publisher"))
-        with patch.object(self.origin, "_get", side_effect=[self.body, self.body, self.config]) as fetch:
-            self.assertEqual(self.reader.read(self.tag_path, MANIFEST), (self.body, MANIFEST, self.expected_digest))
-            self.assertEqual(self.reader.read(f"/v2/demo/image/blobs/{self.config_digest}", None)[0], self.config)
-            self.assertEqual(fetch.call_args.args[:2], ("blobs", self.config_digest))
+        config = nexus_connection(self.config)
+        with patch("snapshot_oci_gateway.HTTPConnection", side_effect=[
+            nexus_connection(self.body), nexus_connection(self.body), config,
+        ]):
+            with self.reader.read(self.tag_path, MANIFEST) as result:
+                self.assertEqual(result[:3], (len(self.body), MANIFEST, self.expected_digest))
+                self.assertEqual(result[3].read(), self.body)
+            with self.reader.read(f"/v2/demo/image/blobs/{self.config_digest}", None) as result:
+                self.assertEqual(result[3].read(), self.config)
+        self.assertEqual(config.request.call_args.args[:2], ("GET", f"/v2/demo/image/blobs/{self.config_digest}"))
+
+    def test_committed_layer_larger_than_metadata_limit_is_verified_and_streamed(self):
+        layer = self.add_layer()
+        layer_digest = digest(layer)
+        origin = nexus_connection(layer)
+        self.store.publish(self.store.claim(self.receipt, owner="publisher"))
+        with patch("snapshot_oci_gateway.HTTPConnection", side_effect=[nexus_connection(self.body), origin]):
+            with self.reader.read(f"/v2/demo/image/blobs/{layer_digest}", None) as result:
+                self.assertEqual(result[:3], (len(layer), "application/octet-stream", layer_digest))
+                stream = result[3]
+                self.assertEqual(stream.read(), layer)
+        self.assertTrue(stream.closed)
+        self.assertTrue(all(call.args[0] <= MAX_OBJECT for call in origin.getresponse.return_value.read1.call_args_list))
+
+    def test_http_blob_refuses_origin_corruption_before_sending_a_body(self):
+        layer = self.add_layer()
+        path = f"/v2/demo/image/blobs/{digest(layer)}"
+        self.store.publish(self.store.claim(self.receipt, owner="publisher"))
+        corrupt = nexus_connection(layer[:-1] + b"x", requested_digest=digest(layer))
+        with (patch("snapshot_oci_gateway.HTTPConnection", side_effect=[nexus_connection(self.body), corrupt]),
+              ThreadingHTTPServer(("127.0.0.1", 0), OCIRequest) as server):
+            server.reader = self.reader
+            thread = Thread(target=server.serve_forever)
+            thread.start()
+            connection = HTTPConnection(*server.server_address, timeout=5)
+            try:
+                connection.request("GET", path, headers={"Authorization": basic("reader", "example")})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 503)
+                self.assertIsNone(response.getheader("Docker-Content-Digest"))
+                self.assertEqual(response.read(), b"")
+            finally:
+                connection.close()
+                server.shutdown()
+                thread.join()
+
+    def test_unlisted_blob_is_never_requested_from_nexus(self):
+        self.add_layer()
+        self.store.publish(self.store.claim(self.receipt, owner="publisher"))
+        with patch("snapshot_oci_gateway.HTTPConnection", return_value=nexus_connection(self.body)) as connect:
+            with self.reader.read(f"/v2/demo/image/blobs/sha256:{'7' * 64}", None) as result:
+                self.assertIsNone(result)
+        connect.assert_called_once()
+
+    def test_legacy_layerless_route_does_not_admit_layers(self):
+        self.add_layer()
+        self.configure_reader()
+        with patch("snapshot_oci_gateway.HTTPConnection", return_value=nexus_connection(self.body)):
+            with self.assertRaisesRegex(PublicationHeld, "unauthorized OCI descriptor"):
+                self.origin.manifest()
+
+    def test_image_size_limit_includes_the_config(self):
+        layer = self.add_layer()
+        self.configure_reader(max_layer_bytes=len(layer), max_image_bytes=len(layer))
+        with patch("snapshot_oci_gateway.HTTPConnection", return_value=nexus_connection(self.body)):
+            with self.assertRaisesRegex(PublicationHeld, "exceeds its protected image size"):
+                self.origin.manifest()
+
+    def test_external_blob_urls_are_rejected_before_staging(self):
+        self.add_layer(urls=["https://example.invalid/layer"])
+        with patch("snapshot_oci_gateway.HTTPConnection", return_value=nexus_connection(self.body)) as connect:
+            with self.assertRaisesRegex(PublicationHeld, "unauthorized OCI descriptor"):
+                self.origin.check_staged()
+        connect.assert_called_once()
+
+    def test_staging_checks_layer_bytes_before_publication(self):
+        layer = self.add_layer()
+        origin = nexus_connection(layer[:-1] + b"x", requested_digest=digest(layer))
+        with patch("snapshot_oci_gateway.HTTPConnection", side_effect=[
+            nexus_connection(self.body), nexus_connection(self.config), origin,
+        ]):
+            with self.assertRaisesRegex(PublicationHeld, "bytes differ from the authorized digest"):
+                self.origin.check_staged()
+        origin.close.assert_called_once()
+
+    def test_digest_match_with_wrong_descriptor_size_holds_read(self):
+        layer = self.add_layer(size=100001)
+        self.store.publish(self.store.claim(self.receipt, owner="publisher"))
+        with patch("snapshot_oci_gateway.HTTPConnection", side_effect=[nexus_connection(self.body), nexus_connection(layer)]):
+            with self.assertRaisesRegex(PublicationHeld, "blob size differs from the authorized manifest"):
+                with self.reader.read(f"/v2/demo/image/blobs/{digest(layer)}", None):
+                    self.fail("size mismatch reached the response")
+
+    def test_head_checks_layer_without_spooling_a_payload(self):
+        layer = self.add_layer()
+        self.store.publish(self.store.claim(self.receipt, owner="publisher"))
+        with (patch("snapshot_oci_gateway.HTTPConnection", side_effect=[nexus_connection(self.body), nexus_connection(layer)]),
+              patch("snapshot_oci_gateway.TemporaryFile") as spool):
+            with self.reader.read(f"/v2/demo/image/blobs/{digest(layer)}", None, include_body=False) as result:
+                self.assertEqual(result, (len(layer), "application/octet-stream", digest(layer), None))
+        spool.assert_not_called()
 
     def test_policy_revision_wins_before_tag_commit(self):
         claim = self.store.claim(self.receipt, owner="publisher")
         self.set_policy("revoked", 2)
         with self.assertRaisesRegex(PublicationHeld, "commit denied"):
             self.store.publish(claim)
-        self.assertIsNone(self.reader.read(self.tag_path, None))
+        with self.reader.read(self.tag_path, None) as result:
+            self.assertIsNone(result)
 
     def test_stale_database_is_held_by_the_separate_witness(self):
         claim = self.store.claim(self.receipt, owner="publisher")
