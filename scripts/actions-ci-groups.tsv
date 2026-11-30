@@ -310,6 +310,7 @@ merge-gate	bash scripts/assert-mergeable-head.merge-admission.test.sh
 merge-gate	bash scripts/ci-gate/merge-admission.test.sh
 merge-gate	bash scripts/ci-gate/no-owner-admin-merge.test.sh
 merge-gate	bash scripts/ci-gate/merge-admission-plan.test.sh
+merge-gate	bash scripts/ci-gate/merge-admission-fingerprint.test.sh
 merge-gate	python3 scripts/ci-gate/merge-admission-workflow.test.py
 merge-gate	python3 scripts/ci-gate/merge-admission-outage.test.py
 merge-gate	bash scripts/ci-gate/merge-admission-caller-contract.test.sh

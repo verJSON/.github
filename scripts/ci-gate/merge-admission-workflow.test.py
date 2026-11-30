@@ -138,6 +138,21 @@ def interpolate(template: str, context: dict) -> str:
     return re.sub(r"\$\{\{\s*(.+?)\s*\}\}", render, template)
 
 
+def fingerprint_contract_files() -> set[str]:
+    """The repository paths merge-admission-fingerprint.sh digests as the evaluation contract."""
+    script = (ROOT / "scripts" / "ci-gate" / "merge-admission-fingerprint.sh").read_text(encoding="utf-8")
+    block = re.search(r"^contract_files=\(\n(.*?)^\)", script, re.M | re.S)
+    if block is None:
+        raise AssertionError("merge-admission-fingerprint.sh declares no contract_files")
+    base = ROOT / "scripts" / "ci-gate"
+    paths = set()
+    for entry in re.findall(r'"\$here/([^"]+)"', block[1]):
+        paths.add((base / entry).resolve().relative_to(ROOT).as_posix())
+    if not paths:
+        raise AssertionError("merge-admission-fingerprint.sh contract_files is empty")
+    return paths
+
+
 def workflow(name: str) -> dict:
     return yaml.safe_load((WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8"))
 
@@ -287,14 +302,23 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(
             set(checkout["sparse-checkout"].split()),
             {
+                ".github/workflows/merge-admission.yml",
                 "scripts/assert-mergeable-head.sh",
                 "scripts/ci-gate/arb-consensus-citation.sh",
                 "scripts/ci-gate/independent-review-receipt.sh",
                 "scripts/ci-gate/merge-admission.sh",
+                "scripts/ci-gate/merge-admission-fingerprint.sh",
                 "scripts/ci-gate/merge-admission-plan.sh",
             },
         )
         self.assertIs(checkout["persist-credentials"], False)
+
+    def test_the_evaluation_checkout_carries_every_file_the_fingerprint_digests(self):
+        # The fingerprint refuses to digest a contract it cannot read whole, so a file left
+        # out of this checkout would leave every evaluation unrecorded (ADR 0260,
+        # 2026-11-30 amendment). Read from the fingerprint itself so the two cannot drift.
+        checkout = self.step("evaluate", "Check out the canonical merge assertion")["with"]
+        self.assertLessEqual(fingerprint_contract_files(), set(checkout["sparse-checkout"].split()))
 
     def test_the_check_is_posted_with_the_ai_review_app_and_the_assertion_reads_with_the_job_token(self):
         mint = self.step("evaluate", "Mint the AI review App token for the merge-admission check")
