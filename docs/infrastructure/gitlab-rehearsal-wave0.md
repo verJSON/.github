@@ -518,7 +518,8 @@ for r in $REPOS; do
     and .visibility == "private" and .lfs_enabled == false and .shared_runners_enabled == false
     and ([.issues_access_level, .merge_requests_access_level, .wiki_access_level,
           .snippets_access_level, .builds_access_level, .container_registry_access_level,
-          .package_registry_access_level] | all(. == "disabled")))' >/dev/null \
+          .package_registry_access_level, .pages_access_level, .releases_access_level,
+          .environments_access_level] | all(. == "disabled")))' >/dev/null \
     || { echo "STOP: $r settings did not read back as requested"; exit 1; }
   [ "$(gl "projects/$(pid "$r")/hooks" | jq length)" = 0 ] || { echo "STOP: $r has hooks"; exit 1; }
 done
