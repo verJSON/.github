@@ -1,0 +1,12 @@
+[Unit]
+Description=Private verJSON nonproduction snapshot policy signer socket
+
+[Socket]
+ListenStream=/run/verjson-policy-signer.sock
+SocketGroup=verjson-policy-gateway
+SocketMode=0660
+Backlog=16
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

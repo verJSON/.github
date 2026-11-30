@@ -1,0 +1,15 @@
+{
+  "payloadSha256": "sha256:efb603daaba55f7b8122fc080946aed4aa2e97c28935bbb12295a891f06b6f98",
+  "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAHnraOPcXBF+kKZ3FA8BBlhUVvvu1wtHeQyb9h8JA+XI=\n-----END PUBLIC KEY-----\n",
+  "ruleRevision": "2026-11-30T02:38:19.307+00:00",
+  "ruleset": 28364890,
+  "scope": [
+    "https://github.com",
+    "1281540063",
+    "refs/tags/snapshot-handoff-demo-hosted-20261130t023639z-v0.0.1",
+    "urn:verjson:nonprod.snapshot.verjson.com:nexus-oci:snapshot-1954:verjson/snapshot-receipt"
+  ],
+  "subjectId": "oci:verjson/snapshot-receipt@sha256:3a090470f2a860bd7f0fb1219e53d294e73eed6a856373ae5fb77c89b5f11d41",
+  "subjectSha256": "sha256:3a090470f2a860bd7f0fb1219e53d294e73eed6a856373ae5fb77c89b5f11d41",
+  "tagObject": "528661f00826f70896ae6972b3ff443bbfadf2a6"
+}

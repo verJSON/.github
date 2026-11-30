@@ -1,0 +1,23 @@
+[Unit]
+Description=Isolated verJSON snapshot OCI pilot
+Requires=verjson-snapshot-oci-pilot.socket
+After=network-online.target
+
+[Service]
+Type=simple
+User=verjson-oci-pilot
+Group=verjson-oci-pilot
+ExecStart=/usr/bin/python3 -EBs /opt/verjson-snapshot-oci-pilot/snapshot_oci_gateway.py /etc/verjson-snapshot-oci-pilot/route /var/lib/verjson-snapshot-oci-pilot/state /var/lib/verjson-snapshot-oci-witness/current ${CREDENTIALS_DIRECTORY}
+LoadCredentialEncrypted=actors:/etc/verjson-snapshot-oci-pilot/actors.cred
+LoadCredentialEncrypted=oci-reader:/etc/verjson-snapshot-oci-pilot/oci-reader.cred
+ProtectSystem=strict
+ReadWritePaths=/var/lib/verjson-snapshot-oci-pilot/state /var/lib/verjson-snapshot-oci-witness
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+UMask=0077
+MemoryMax=128M
+TasksMax=20

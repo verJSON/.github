@@ -128,8 +128,6 @@ REVIEWED_UNCLASSIFIABLE = {
         REASON_C,
     '<gen-changelog-caller contract-test> grep <grep> "^[[:space:]]+contract_ref:[[:space:]]*${CONTRACT_REF}[[:space:]]*$"':
         REASON_C,
-    '<gen-changelog-caller contract-test> grep <grep> "changelog-release.yml@$CONTRACT_REF"':
-        REASON_C,
     '<gen-changelog-caller contract-test> grep <grep> "gen-changelog-caller.sh release-artifact $CONTRACT_REF"':
         REASON_C,
     '<gen-changelog-caller contract-test> grep <grep> "gen-changelog-caller.sh release-node $CONTRACT_REF"':

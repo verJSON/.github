@@ -793,7 +793,14 @@ release_runner_expr="github.event.repository.private != true && '[\"ubuntu-24.04
 # (#784, ADR 0099). It is the only job that reaches the release App: the suite
 # also pins the caller's job set and refuses a job-level environment.
 release_snapshot_job() {
-  local ref="$1"
+  local ref="$1" workflow=changelog-release.yml oidc_permission="" resume_only=""
+  if [ "${2:-false}" = true ]; then
+    workflow=changelog-snapshot-policy.yml
+    oidc_permission="      id-token: write"
+    if [ "$require_downstream_completion" = true ]; then
+      resume_only=" && false"
+    fi
+  fi
   # Computed before the here-document: a command substitution inside one
   # cannot fail the generator, and a caller rendered from a failed one is
   # truncated in silence.
@@ -803,15 +810,16 @@ release_snapshot_job() {
   snapshot:
     # The irreversible act, and the only job that may not run first.
     needs: verify
-    if: needs.verify.outputs.selected == 'true' && needs.verify.outputs.snapshot-exists != 'true'
-    uses: verJSON/.github/.github/workflows/changelog-release.yml@${ref}
+    if: needs.verify.outputs.selected == 'true' && needs.verify.outputs.snapshot-exists != 'true'${resume_only}
+    uses: verJSON/.github/.github/workflows/${workflow}@${ref}
     secrets: inherit
     permissions:
       actions: read
       # The reusable workflow pushes with its separately minted release App
       # token. This caller grant caps only its read-only GITHUB_TOKEN (#784).
       contents: read
-${snapshot_with}
+${oidc_permission:+${oidc_permission}
+}${snapshot_with}
 EOF
 }
 
@@ -1101,34 +1109,93 @@ release_artifact_publish_job() {
 EOF
 }
 
-downstream_completion_hold_step() {
+snapshot_completion_binding_step() {
+  local phase="$1" version='${{ needs.verify.outputs.version }}' condition=""
+  if [ "$phase" = preflight ]; then
+    version='${{ steps.release-version.outputs.version }}'
+    condition="        if: steps.release-version.outputs.selected == 'true'"
+  fi
+  cat <<EOF
+      - name: Bind the release to the authenticated gateway completion
+${condition:+${condition}
+}        env:
+          VERSION: ${version}
+          TAG_OBJECT: \${{ needs.policy-${phase}.outputs.tag_object }}
+          SNAPSHOT_COMMIT: \${{ needs.policy-${phase}.outputs.snapshot_commit }}
+          COMPLETION_EXPIRES: \${{ needs.policy-${phase}.outputs.completion_expires }}
+EOF
   cat <<'EOF'
-      - name: Hold until downstream completion is authenticated
         run: |
-          echo "::error::Downstream completion evidence is unavailable. Release remains on hold."
+          test -n "$TAG_OBJECT"
+          test -n "$SNAPSHOT_COMMIT"
+          test "$(git rev-parse --verify "refs/tags/$VERSION")" = "$TAG_OBJECT"
+          test "$(git rev-parse --verify HEAD)" = "$SNAPSHOT_COMMIT"
+          test "$(date +%s)" -lt "$COMPLETION_EXPIRES"
+EOF
+}
+
+snapshot_release_policy_job() {
+  local dependencies="" completion="" version='${{ inputs.version }}'
+  if [ "$2" = publish ]; then
+    dependencies="$(cat <<'EOF'
+    needs: [verify, snapshot]
+    if: always() && needs.verify.result == 'success' && needs.verify.outputs.selected == 'true' && (needs.snapshot.result == 'success' || (needs.snapshot.result == 'skipped' && needs.verify.outputs.snapshot-exists == 'true'))
+EOF
+)"
+    version='${{ needs.verify.outputs.version }}'
+  fi
+  if [ "$require_downstream_completion" = true ]; then
+    completion="$(cat <<EOF
+      require_completion: true
+      gateway_completion: \${{ inputs.gateway_completion }}
+      release_version: ${version}
+EOF
+)"
+  fi
+  cat <<EOF
+  policy-${2}:
+${dependencies:+${dependencies}
+}    uses: verJSON/.github/.github/workflows/snapshot-release-policy.yml@${1}
+    permissions:
+      id-token: write
+    with:
+      contract_ref: ${1}
+      phase: ${2}${completion:+
+${completion}}
+EOF
+}
+
+snapshot_policy_attempt_step() {
+  cat <<EOF
+      - name: Require snapshot policy from this attempt
+        if: needs.policy-${1}.outputs.checked_attempt != github.run_attempt
+        run: |
+          echo '::error::Snapshot policy must be checked again. Re-run all jobs or dispatch a new release.'
           exit 1
 EOF
 }
 
 release_snapshot_publish_job() {
-  local downstream_hold=""
+  local completion="" checkout_ref="" policy_attempt
+  policy_attempt="$(snapshot_policy_attempt_step publish)" || return
   if [ "$require_downstream_completion" = true ]; then
-    downstream_hold="$(downstream_completion_hold_step)"
+    completion="$(snapshot_completion_binding_step publish)"
+    checkout_ref=refs/tags/
   fi
   cat <<EOF
   publish:
     name: Publish the released snapshot
-    needs: [verify, snapshot]
-    if: always() && needs.verify.result == 'success' && needs.verify.outputs.selected == 'true' && (needs.snapshot.result == 'success' || needs.snapshot.result == 'skipped')
+    needs: [verify, snapshot, policy-publish]
+    if: always() && needs.verify.result == 'success' && needs.verify.outputs.selected == 'true' && (needs.snapshot.result == 'success' || (needs.snapshot.result == 'skipped' && needs.verify.outputs.snapshot-exists == 'true')) && needs.policy-publish.result == 'success'
     runs-on: \${{ fromJSON(${release_runner_expr}) }}
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-${downstream_hold:+${downstream_hold}
-}      - uses: ${release_checkout}
+${policy_attempt}
+      - uses: ${release_checkout}
         with:
-          ref: \${{ needs.verify.outputs.version }}
+          ref: ${checkout_ref}\${{ needs.verify.outputs.version }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the checked-out tag and immutable release note
@@ -1137,7 +1204,8 @@ ${downstream_hold:+${downstream_hold}
         run: |
           test "\$(git describe --tags --exact-match HEAD)" = "\$VERSION"
           test -f "CHANGELOG/\$VERSION.md"
-      - name: Publish the snapshot release notes
+${completion:+${completion}
+}      - name: Publish the snapshot release notes
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           VERSION: \${{ needs.verify.outputs.version }}
@@ -2590,14 +2658,26 @@ emit_release_snapshot() {
   # Computed before the here-document: a command substitution inside one
   # cannot fail the generator, and a caller rendered from a failed one is
   # truncated in silence.
-  local verify_dependency_steps snapshot_job downstream_hold=""
+  local verify_dependency_steps snapshot_job preflight_policy publish_policy preflight_attempt
+  local completion_input="" historical_ref="" historical_binding=""
   if [ "$require_downstream_completion" = true ]; then
-    downstream_hold="$(downstream_completion_hold_step)"
+    historical_ref=refs/tags/
+    historical_binding="$(snapshot_completion_binding_step preflight)"
+    completion_input="$(cat <<'EOF'
+      gateway_completion:
+        description: Signed completion for the explicit protected release version
+        required: true
+        type: string
+EOF
+)"
   fi
   verify_dependency_steps="$(emit_verify_dependency_steps "steps.release-version.outputs.selected == 'true' && hashFiles('package.json') != ''")" || return
-  snapshot_job="$(release_snapshot_job "$ref")" || return
+  snapshot_job="$(release_snapshot_job "$ref" true)" || return
+  preflight_policy="$(snapshot_release_policy_job "$ref" preflight)" || return
+  preflight_attempt="$(snapshot_policy_attempt_step preflight)" || return
+  publish_policy="$(snapshot_release_policy_job "$ref" publish)" || return
   local publish_job
-  publish_job="$(release_snapshot_publish_job)" || return
+  publish_job="$(release_snapshot_publish_job "$ref")" || return
   local release_workflow_permissions release_verify_permissions release_ci_assert_step
   release_workflow_permissions="$(release_ci_permission_lines)"
   release_verify_permissions="$(release_ci_verify_permission_lines)"
@@ -2693,12 +2773,17 @@ on:
         type: string
         default: ${release_default_component_yaml}
 
+${completion_input:+${completion_input}
+}
 permissions:
 ${release_workflow_permissions}
 
 jobs:
+${preflight_policy}
+
   verify:
     name: Verify the tree the snapshot will tag
+    needs: policy-preflight
     runs-on: \${{ fromJSON(${release_runner_expr}) }}
     timeout-minutes: 30
     permissions:
@@ -2709,10 +2794,9 @@ ${release_verify_permissions}
       selection-digest: \${{ steps.release-version.outputs.selection-digest }}
       snapshot-exists: \${{ steps.release-state.outputs.snapshot-exists }}
     steps:
+${preflight_attempt}
       - name: Prepare job-scoped changelog tool cache
         run: echo "VERJSON_CHANGELOG_TOOL_CACHE=\$RUNNER_TEMP/verjson-changelog-tools" >> "\$GITHUB_ENV"
-${downstream_hold:+${downstream_hold}
-}
       # changelog-release.yml carries this guard too, but there it fires inside
       # \`snapshot\` — after \`verify\` has already spent a full suite run on a ref
       # whose tree will never be tagged. It is asserted here first because
@@ -2831,10 +2915,11 @@ ${release_plan_step}
         if: steps.release-version.outputs.selected == 'true' && steps.release-state.outputs.snapshot-exists == 'true'
         uses: ${release_checkout}
         with:
-          ref: \${{ steps.release-version.outputs.version }}
+          ref: ${historical_ref}\${{ steps.release-version.outputs.version }}
           fetch-depth: 0
           persist-credentials: false
-      # A snapshot-only adopter publishes nothing and need not be a Node project
+${historical_binding:+${historical_binding}
+}      # A snapshot-only adopter publishes nothing and need not be a Node project
       # (#1206): its package steps run only when a package.json exists, and a
       # repository without one must verify through its own verify hook below.
       # Node itself is installed either way, because that hook may run on Node
@@ -3007,6 +3092,8 @@ ${release_ci_assert_step}
           fi
 
 ${snapshot_job}
+
+${publish_policy}
 
 ${publish_job}
 EOF
@@ -3273,14 +3360,18 @@ emit_contract_test() {
   # Computed before the here-document: a command substitution inside one
   # cannot fail the generator, and a caller rendered from a failed one is
   # truncated in silence.
-  local carried_snapshot_job carried_build_job carried_private_build_job
+  local carried_snapshot_job carried_policy_snapshot_job carried_build_job carried_private_build_job
+  local carried_policy_preflight_job carried_policy_publish_job
   carried_snapshot_job="$(release_snapshot_job "$ref" | sed 's/^/|/')" || return
+  carried_policy_snapshot_job="$(release_snapshot_job "$ref" true | sed 's/^/|/')" || return
+  carried_policy_preflight_job="$(snapshot_release_policy_job "$ref" preflight | sed 's/^/|/')" || return
+  carried_policy_publish_job="$(snapshot_release_policy_job "$ref" publish | sed 's/^/|/')" || return
   carried_build_job="$(release_artifact_build_job_for false '@@BUILD_MATRIX@@' | sed 's/^/|/')" || return
   carried_private_build_job="$(release_artifact_build_job_for true '@@BUILD_MATRIX@@' | sed 's/^/|/')" || return
   local carried_node_publish_job carried_artifact_publish_job carried_snapshot_publish_job
   carried_node_publish_job="$(release_node_publish_job "$ref" "$release_node_version" "$release_scope" '@@PACKAGE_DIRS@@' "$release_assets_json" | sed 's/^/|/')" || return
   carried_artifact_publish_job="$(release_artifact_publish_job | sed 's/^/|/')" || return
-  carried_snapshot_publish_job="$(release_snapshot_publish_job | sed 's/^/|/')" || return
+  carried_snapshot_publish_job="$(release_snapshot_publish_job "$ref" | sed 's/^/|/')" || return
   local carried_pr_gate
   carried_pr_gate="$(emit_pr_gate_document "pr-gate ${ref}@@PR_GATE_RUNNER_OPTION@@" '@@PR_GATE_RUNS_ON@@' | sed 's/^/|/')" || return
   local generation_command
@@ -3336,6 +3427,18 @@ EXPECTED_RELEASE_CACHE_RESTORE='${release_cache_restore}'
 EXPECTED_RELEASE_SNAPSHOT_JOB="\$(cat <<'SNAPSHOT_JOB'
 ${carried_snapshot_job}
 SNAPSHOT_JOB
+)"
+EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB="\$(cat <<'POLICY_SNAPSHOT_JOB'
+${carried_policy_snapshot_job}
+POLICY_SNAPSHOT_JOB
+)"
+EXPECTED_RELEASE_POLICY_PREFLIGHT_JOB="\$(cat <<'POLICY_PREFLIGHT_JOB'
+${carried_policy_preflight_job}
+POLICY_PREFLIGHT_JOB
+)"
+EXPECTED_RELEASE_POLICY_PUBLISH_JOB="\$(cat <<'POLICY_PUBLISH_JOB'
+${carried_policy_publish_job}
+POLICY_PUBLISH_JOB
 )"
 EXPECTED_RELEASE_BUILD_JOB="\$(cat <<'BUILD_JOB'
 ${carried_build_job}
@@ -4388,6 +4491,7 @@ def expected_setup_node_inputs():
 
 
 release_mode, release_default_prefix, release_default_component = release_mode_and_defaults()
+completion_required = os.environ.get("EXPECTED_DOWNSTREAM_COMPLETION_REQUIRED") == "true"
 release_default_prefix_yaml = (
     "v" if release_default_prefix == "v" else f"'{release_default_prefix}'"
 )
@@ -4430,6 +4534,13 @@ EXPECTED_TRIGGER_BLOCK = (
     (8, "type: string"),
     (8, f"default: {release_default_component_yaml}"),
 )
+if completion_required:
+    EXPECTED_TRIGGER_BLOCK += (
+        (6, "gateway_completion:"),
+        (8, "description: Signed completion for the explicit protected release version"),
+        (8, "required: true"),
+        (8, "type: string"),
+    )
 
 
 def trigger_names():
@@ -5593,7 +5704,7 @@ jobs_indent = min((entry[1] for entry in job_headers), default=None)
 # contract suite asserts, so a generator that adds a job must update this table.
 RELEASE_JOB_IDS = {
     "release-node": ["verify", "snapshot", "publish"],
-    "release-snapshot": ["verify", "snapshot", "publish"],
+    "release-snapshot": ["policy-preflight", "verify", "snapshot", "policy-publish", "publish"],
     "release-artifact": ["verify", "snapshot", "build", "publish"],
 }
 expected_job_ids = list(RELEASE_JOB_IDS.get(release_mode, []))
@@ -5657,6 +5768,7 @@ verify_job_header = next(
 )
 verify_job_start = verify_job_header[0] if verify_job_header is not None else None
 verify_job_fields_indent = None
+snapshot_attempt_step = None
 if verify_job_start is None:
     problems.append("has no readable verify job for credential checks (#1712)")
 else:
@@ -5683,13 +5795,32 @@ else:
         problems.append("allows the release verification job to continue after failure (#1717)")
     elif "env" in verify_job_keys:
         problems.append("inherits unapproved job-level environment in release verification (#1717)")
-    elif verify_job_keys != {
+    elif verify_job_keys != ({
         "name", "runs-on", "timeout-minutes", "permissions", "outputs", "steps",
-    }:
+    } | ({"needs"} if release_mode == "release-snapshot" else set())):
         # The verify job holds the package token in its acquisition step, so a
         # caller-chosen container, service, or default would run beside it
         # (ADR 0220, 2026-10-18).
         problems.append("configures unapproved release verification job settings (#1712)")
+    if release_mode == "release-snapshot":
+        needs = [line.strip() for line in lines[verify_job_start + 1:verify_job_end]
+                 if len(line) - len(line.lstrip()) == verify_job_fields_indent
+                 and line.strip().startswith("needs:")]
+        if needs != ["needs: policy-preflight"]:
+            problems.append("snapshot verification must require successful protected preflight")
+        verify_steps = list(workflow_step_blocks("verify"))
+        attempt = verify_steps[0] if verify_steps else None
+        if (attempt is None or step_mapping_entries(attempt) != {
+            "name": "Require snapshot policy from this attempt",
+            "if": "needs.policy-preflight.outputs.checked_attempt != github.run_attempt",
+            "run": "|",
+        } or run_body(attempt) != (
+            "echo '::error::Snapshot policy must be checked again. Re-run all jobs or dispatch a new release.'\n"
+            "exit 1"
+        )):
+            problems.append("snapshot verification must reject stale policy before running any other step")
+        else:
+            snapshot_attempt_step = attempt
     credential_context_lines = (
         context_match_lines(GITHUB_TOKEN, verify_job_start + 1, verify_job_end)
         | context_match_lines(GITHUB_CONTEXT_OBJECT, verify_job_start + 1, verify_job_end)
@@ -5771,7 +5902,10 @@ def expected_job(variable):
     return [line[1:] for line in carried]
 
 
-EXPECTED_SNAPSHOT_JOB = expected_job("EXPECTED_RELEASE_SNAPSHOT_JOB")
+EXPECTED_SNAPSHOT_JOB = expected_job(
+    "EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB" if release_mode == "release-snapshot"
+    else "EXPECTED_RELEASE_SNAPSHOT_JOB"
+)
 EXPECTED_BUILD_JOB = expected_job("EXPECTED_RELEASE_BUILD_JOB")
 EXPECTED_PRIVATE_BUILD_JOB = expected_job("EXPECTED_RELEASE_PRIVATE_BUILD_JOB")
 BUILD_RUNNER = re.compile(
@@ -5854,6 +5988,19 @@ def generated_build_job(body):
 expected_allowlist_for_build = os.environ.get("EXPECTED_RELEASE_APPROVED_INTERNAL_PACKAGES", "")
 if not EXPECTED_SNAPSHOT_JOB or not EXPECTED_BUILD_JOB or not EXPECTED_PRIVATE_BUILD_JOB:
     problems.append("cannot read the generated snapshot and build jobs to pin them (ADR 0099)")
+if release_mode == "release-snapshot":
+    for job_id, variable in (
+        ("policy-preflight", "EXPECTED_RELEASE_POLICY_PREFLIGHT_JOB"),
+        ("policy-publish", "EXPECTED_RELEASE_POLICY_PUBLISH_JOB"),
+    ):
+        expected_body = template_body(expected_job(variable))
+        bodies = [
+            dedented_job_body(start, top_level_job_end(position), 4)
+            for position, (start, indent, key, _value) in enumerate(job_headers)
+            if indent == jobs_indent and key == job_id
+        ]
+        if not expected_body or bodies != [expected_body]:
+            problems.append(f"{job_id} is not the pinned generated OIDC policy job")
 for build_position, (build_start, header_indent, build_key, _value) in enumerate(job_headers):
     if header_indent != jobs_indent or build_key != "build":
         continue
@@ -5863,12 +6010,13 @@ for build_position, (build_start, header_indent, build_key, _value) in enumerate
             "build job is not the generated release-artifact build job (#975)"
         )
 snapshot_jobs = 0
+snapshot_workflow = "changelog-snapshot-policy.yml" if release_mode == "release-snapshot" else "changelog-release.yml"
 for snapshot_index, (snapshot_job_start, header_indent, _key, _value) in enumerate(job_headers):
     if header_indent != jobs_indent:
         continue
     snapshot_job_end = top_level_job_end(snapshot_index)
     if not any(
-        "changelog-release.yml@" in raw_lines[index] and not comment_or_blank(raw_lines[index])
+        f"{snapshot_workflow}@" in raw_lines[index] and not comment_or_blank(raw_lines[index])
         for index in range(snapshot_job_start + 1, snapshot_job_end)
     ):
         continue
@@ -6150,24 +6298,32 @@ expected_verification_step_identities.extend((
     ("Prepare release package metadata", ""),
     ("Stamp the dispatched package versions", ""),
 ))
-completion_required = os.environ.get("EXPECTED_DOWNSTREAM_COMPLETION_REQUIRED") == "true"
 completion_flag_count = (generator_provenance_tokens() or []).count("--require-downstream-completion")
 if completion_flag_count != (1 if completion_required else 0) or (completion_required and release_mode != "release-snapshot"):
     problems.append("downstream completion policy differs from generated contract")
+if release_mode == "release-snapshot":
+    expected_verification_step_identities.insert(0, ("Require snapshot policy from this attempt", ""))
+gateway_binding_name = "Bind the release to the authenticated gateway completion"
+gateway_binding = None
 if completion_required:
-    # YAML places the hold immediately after the tool-cache step.
-    expected_verification_step_identities.insert(1, ("Hold until downstream completion is authenticated", ""))
-completion_step = named_step("Hold until downstream completion is authenticated", "verify")
-if completion_required:
-    completion_fields = step_mapping_entries(completion_step)
-    if (completion_fields is None or set(completion_fields) != {"name", "run"}
-            or run_body(completion_step) != '\n'.join((
-                'echo "::error::Downstream completion evidence is unavailable. Release remains on hold."',
-                'exit 1',
-            ))):
-        problems.append("downstream completion hold differs from generated policy")
-elif completion_step is not None:
-    problems.append("unexpected downstream completion hold")
+    position = expected_verification_step_identities.index(("Check out the existing snapshot for resumed verification", RELEASE_CHECKOUT))
+    expected_verification_step_identities.insert(position + 1, (gateway_binding_name, ""))
+    gateway_binding = named_step(gateway_binding_name, "verify")
+    if (gateway_binding is None or step_mapping_entries(gateway_binding) != {
+        "name": gateway_binding_name,
+        "if": "steps.release-version.outputs.selected == 'true'", "env": "", "run": "|",
+    } or step_mapping_values(gateway_binding, "env") != {
+        "VERSION": "${{ steps.release-version.outputs.version }}",
+        "TAG_OBJECT": "${{ needs.policy-preflight.outputs.tag_object }}",
+        "SNAPSHOT_COMMIT": "${{ needs.policy-preflight.outputs.snapshot_commit }}",
+        "COMPLETION_EXPIRES": "${{ needs.policy-preflight.outputs.completion_expires }}",
+    } or run_body(gateway_binding) != "\n".join((
+        'test -n "$TAG_OBJECT"', 'test -n "$SNAPSHOT_COMMIT"',
+        'test "$(git rev-parse --verify "refs/tags/$VERSION")" = "$TAG_OBJECT"',
+        'test "$(git rev-parse --verify HEAD)" = "$SNAPSHOT_COMMIT"',
+        'test "$(date +%s)" -lt "$COMPLETION_EXPIRES"',
+    ))):
+        problems.append("historical verification must bind the approved gateway completion")
 if has_ci_assert:
     expected_verification_step_identities.append(
         ("Assert required CI on the release head", "")
@@ -6216,12 +6372,11 @@ for step in verification_job_steps:
     fields = step_mapping_entries(step)
     if fields is None:
         continue
+    if step == snapshot_attempt_step or step == gateway_binding:
+        continue
     step_name = yaml_scalar_value(fields.get("name", "")) or ""
     if step_name == "Refuse a repository-controlled dependency acquisition contract path":
         break
-    if completion_required and step_name == "Hold until downstream completion is authenticated":
-        # Its exact body and position are validated above; the legacy digest covers the other steps.
-        continue
     if step_name == "Validate required OS-scoped build lanes":
         # The generated contract pins this step to the dispatch options and
         # hashes its complete YAML block. Omit it here because runner labels vary.
@@ -6252,6 +6407,11 @@ for step in verification_job_steps:
             body = "\n".join(body_lines)
     environment = step_mapping_values(step, "env") if "env" in fields else {}
     action_inputs = step_mapping_values(step, "with") if "with" in fields else {}
+    if completion_required and step_name == "Check out the existing snapshot for resumed verification":
+        if action_inputs is None or action_inputs.get("ref") != "refs/tags/${{ steps.release-version.outputs.version }}":
+            problems.append("historical checkout must use the authenticated full tag ref")
+        else:
+            action_inputs = dict(action_inputs, ref="${{ steps.release-version.outputs.version }}")
     if ("env" in fields and environment is None) or ("with" in fields and action_inputs is None):
         problems.append("cannot safely inspect pre-credential verify-step settings (#1717)")
     if environment is not None and "CONTRACT_REF" in environment:
@@ -6820,7 +6980,7 @@ RELEASE_SHAPE_PY
 release_workflows=""
 for candidate in "$root"/.github/workflows/*.yml "$root"/.github/workflows/*.yaml; do
   [ -f "$candidate" ] || continue
-  if grep -q 'changelog-release\.yml@' "$candidate"; then
+  if grep -qE 'changelog-(release|snapshot-policy)\.yml@' "$candidate"; then
     release_workflows="$release_workflows$candidate
 "
   fi
@@ -6828,8 +6988,6 @@ done
 
 while IFS= read -r release_workflow; do
   [ -n "$release_workflow" ] || continue
-  grep -q "changelog-release.yml@$CONTRACT_REF" "$release_workflow" \
-    || fail "$release_workflow does not call the release workflow at the pin"
   # The release caller was the last adopter file still hand-copied from a
   # sibling, so one ordering bug propagated to every migrated repository at once
   # (#463, #464, #465). Provenance is asserted first because it is the only check
@@ -6847,6 +7005,14 @@ while IFS= read -r release_workflow; do
   else
     fail "$release_workflow is not a generated release caller at $CONTRACT_REF. Inspect the existing release workflow and repository configuration to determine its mode and all custom generator options. Regenerate the complete caller set at $CONTRACT_REF in a clean temporary checkout, review the full diff, then replace the committed set together. Supported release modes are release-node, release-artifact for GitHub Release assets, and release-snapshot when the release workflow publishes nothing."
   fi
+  snapshot_workflow=changelog-release.yml
+  expected_snapshot_permission_count=2
+  if [ "$release_mode" = release-snapshot ]; then
+    snapshot_workflow=changelog-snapshot-policy.yml
+    expected_snapshot_permission_count=3
+  fi
+  grep -qF "/$snapshot_workflow@$CONTRACT_REF" "$release_workflow" \
+    || fail "$release_workflow does not call the snapshot workflow at the pin"
   workflow_package_dirs_json=""
   workflow_package_dirs_shell=""
   workflow_relative_path="${release_workflow#"$root"/}"
@@ -6923,12 +7089,12 @@ PY
       job_header = $0 ~ /^[ ]+[A-Za-z0-9_.-]+:[[:space:]]*$/
       if (job_header && !job_indent) job_indent = indentation
       if (job_header && indentation == job_indent) {
-      if (block ~ /changelog-release\.yml@/) { printf "%s", block; done = 1; exit }
+      if (block ~ /changelog-(release|snapshot-policy)\.yml@/) { printf "%s", block; done = 1; exit }
       block = ""
       }
       if (job_indent && indentation >= job_indent) block = block $0 "\n"
     }
-    END { if (!done && block ~ /changelog-release\.yml@/) printf "%s", block }
+    END { if (!done && block ~ /changelog-(release|snapshot-policy)\.yml@/) printf "%s", block }
   ' "$release_workflow")"
 
   grep -qE '^[[:space:]]+release_app_client_id:[[:space:]]*\$\{\{[[:space:]]*vars\.RELEASE_APP_CLIENT_ID[[:space:]]*\}\}[[:space:]]*$' \
@@ -6963,10 +7129,14 @@ PY
     }
   ' <<<"$snapshot_job")"
   snapshot_permissions_effective="$(sed 's/#.*//' <<<"$snapshot_permissions" | sed '/^[[:space:]]*$/d')"
-  [ "$(grep -c . <<<"$snapshot_permissions_effective")" -eq 2 ] \
+  [ "$(grep -c . <<<"$snapshot_permissions_effective")" -eq "$expected_snapshot_permission_count" ] \
     && grep -qE '^[[:space:]]+contents:[[:space:]]+read[[:space:]]*$' <<<"$snapshot_permissions_effective" \
     && grep -qE '^[[:space:]]+actions:[[:space:]]+read[[:space:]]*$' <<<"$snapshot_permissions_effective" \
-    || fail "$release_workflow snapshot must grant only contents-read and environment-policy actions-read"
+    || fail "$release_workflow snapshot permissions differ from the pinned workflow contract"
+  if [ "$release_mode" = release-snapshot ]; then
+    grep -qE '^[[:space:]]+id-token:[[:space:]]+write[[:space:]]*$' <<<"$snapshot_permissions_effective" \
+      || fail "$release_workflow snapshot must pass OIDC only to the pinned policy wrapper"
+  fi
 
   # The reusable workflow and its engine are one contract. Checking only the
   # uses: ref lets a caller execute workflow A with contract_ref B (#349).
@@ -7075,12 +7245,16 @@ private_guard_step="$(awk '
       || fail "$release_workflow adds private dependency acquisition absent from the generated contract"
     ! grep -qF 'uses: verJSON/.github/.github/workflows/node-release.yml' <<<"$publish_job" \
       || fail "$release_workflow delegates publication to node-release.yml; regenerate it as release-node instead of hand-editing a snapshot-only caller (#1206)"
-    grep -qF 'needs: [verify, snapshot]' <<<"$publish_job" \
+    grep -qF 'needs: [verify, snapshot, policy-publish]' <<<"$publish_job" \
       || fail "$release_workflow does not gate publication on both verification and snapshot state"
-    grep -qF "if: always() && needs.verify.result == 'success' && needs.verify.outputs.selected == 'true' && (needs.snapshot.result == 'success' || needs.snapshot.result == 'skipped')" \
+    grep -qF "if: always() && needs.verify.result == 'success' && needs.verify.outputs.selected == 'true' && (needs.snapshot.result == 'success' || (needs.snapshot.result == 'skipped' && needs.verify.outputs.snapshot-exists == 'true')) && needs.policy-publish.result == 'success'" \
       <<<"$publish_job" \
       || fail "$release_workflow cannot safely resume publication after reusing an immutable snapshot"
-    grep -qF 'ref: ${{ needs.verify.outputs.version }}' <<<"$publish_job" \
+    publish_ref='ref: ${{ needs.verify.outputs.version }}'
+    if [ "$EXPECTED_DOWNSTREAM_COMPLETION_REQUIRED" = true ]; then
+      publish_ref='ref: refs/tags/${{ needs.verify.outputs.version }}'
+    fi
+    grep -qF "$publish_ref" <<<"$publish_job" \
       || fail "$release_workflow publishes from a ref other than the tagged snapshot"
     grep -qF 'test -f "CHANGELOG/$VERSION.md"' <<<"$publish_job" \
       || fail "$release_workflow publish job does not verify the immutable release note before publishing"
@@ -7090,7 +7264,7 @@ private_guard_step="$(awk '
     ! grep -qE 'gh release upload|actions/(download|upload)-artifact' <<<"$publish_job" \
       || fail "$release_workflow publish job attaches release artifacts; release-snapshot attaches none, so regenerate it as release-artifact (#1206)"
     # The one job holding contents: write in this mode. It runs no adopter-owned
-    # hook, so nothing here needs a secret beyond the job's own GITHUB_TOKEN.
+    # hook and uses only GITHUB_TOKEN.
     publish_permissions="$(awk '
       /^    permissions:[[:space:]]*$/ { in_permissions = 1; next }
       in_permissions && /^    [^[:space:]]/ { exit }
@@ -7442,12 +7616,21 @@ PY
     <<<"$verify_job" \
     || fail "$release_workflow does not give repository verification hooks a job-writable changelog cache beneath runner.temp (#630)"
   first_two_verify_steps="$(awk '/^[[:space:]]+- name:/ { sub(/^[[:space:]]*/, ""); print; if (++count == 2) exit }' <<<"$verify_job")"
-  [[ "$first_two_verify_steps" == $'- name: Prepare job-scoped changelog tool cache\n'* ]] \
+  if [ "$release_mode" = release-snapshot ]; then
+    expected_verify_start=$'- name: Require snapshot policy from this attempt\n- name: Prepare job-scoped changelog tool cache'
+  else
+    expected_verify_start=$'- name: Prepare job-scoped changelog tool cache\n'
+  fi
+  [[ "$first_two_verify_steps" == "$expected_verify_start"* ]] \
     && grep -qF 'INPUT_VERSION: ${{ inputs.version }}' <<<"$verify_job" \
     || fail "$release_workflow does not pass the optional version to the release plan"
   grep -qF "if: steps.release-version.outputs.selected == 'true' && steps.release-state.outputs.snapshot-exists == 'true'" <<<"$verify_job" \
     || fail "$release_workflow does not condition resumed verification on an existing snapshot"
-  grep -qF 'ref: ${{ steps.release-version.outputs.version }}' <<<"$verify_job" \
+  resume_ref='ref: ${{ steps.release-version.outputs.version }}'
+  if [ "$EXPECTED_DOWNSTREAM_COMPLETION_REQUIRED" = true ]; then
+    resume_ref='ref: refs/tags/${{ steps.release-version.outputs.version }}'
+  fi
+  grep -qF "$resume_ref" <<<"$verify_job" \
     || fail "$release_workflow verifies the later dispatch tree instead of the existing tagged snapshot"
   if [ "$release_mode" = release-node ]; then
     for publish_input in \
@@ -7483,6 +7666,9 @@ PY
     EXPECTED_RELEASE_NODE_VERSION="$EXPECTED_RELEASE_NODE_VERSION" \
     EXPECTED_RELEASE_CACHE_SAVE="$EXPECTED_RELEASE_CACHE_SAVE" \
     EXPECTED_RELEASE_SNAPSHOT_JOB="$EXPECTED_RELEASE_SNAPSHOT_JOB" \
+    EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB="$EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB" \
+    EXPECTED_RELEASE_POLICY_PREFLIGHT_JOB="$EXPECTED_RELEASE_POLICY_PREFLIGHT_JOB" \
+    EXPECTED_RELEASE_POLICY_PUBLISH_JOB="$EXPECTED_RELEASE_POLICY_PUBLISH_JOB" \
     EXPECTED_RELEASE_BUILD_JOB="$EXPECTED_RELEASE_BUILD_JOB" \
     EXPECTED_RELEASE_PRIVATE_BUILD_JOB="$EXPECTED_RELEASE_PRIVATE_BUILD_JOB" \
     EXPECTED_RELEASE_NODE_PUBLISH_JOB="$EXPECTED_RELEASE_NODE_PUBLISH_JOB" \

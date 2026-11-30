@@ -292,6 +292,9 @@ def generated_job_expectations(contract_test: str) -> dict[str, str]:
     """The whole-job pins the emitted suite hands its release-shape check."""
     return {
         "EXPECTED_RELEASE_SNAPSHOT_JOB": extract_heredoc(contract_test, "SNAPSHOT_JOB"),
+        "EXPECTED_RELEASE_POLICY_SNAPSHOT_JOB": extract_heredoc(contract_test, "POLICY_SNAPSHOT_JOB"),
+        "EXPECTED_RELEASE_POLICY_PREFLIGHT_JOB": extract_heredoc(contract_test, "POLICY_PREFLIGHT_JOB"),
+        "EXPECTED_RELEASE_POLICY_PUBLISH_JOB": extract_heredoc(contract_test, "POLICY_PUBLISH_JOB"),
         "EXPECTED_RELEASE_BUILD_JOB": extract_heredoc(contract_test, "BUILD_JOB"),
         "EXPECTED_RELEASE_PRIVATE_BUILD_JOB": extract_heredoc(contract_test, "PRIVATE_BUILD_JOB"),
         "EXPECTED_RELEASE_NODE_PUBLISH_JOB": extract_heredoc(contract_test, "NODE_PUBLISH_JOB"),

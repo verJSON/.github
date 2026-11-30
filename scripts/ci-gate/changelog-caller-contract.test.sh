@@ -2282,7 +2282,9 @@ name: Invalid UTF-8
 jobs: {}
 EOF
 )"
-printf '\377' >>"$invalid_utf8_caller/.github/workflows/invalid-utf8.yaml"
+if changelog_caller_case_would_run 0; then
+  printf '\377' >>"$invalid_utf8_caller/.github/workflows/invalid-utf8.yaml"
+fi
 assert_scanner_error "$invalid_utf8_caller"
 
 symlinked_workflow_caller="$(make_renovate_fixture symlinked-workflow <<EOF
@@ -2290,13 +2292,15 @@ name: Symlinked workflow
 jobs: {}
 EOF
 )"
-symlink_target="$tmproot/symlink-target.yml"
-printf '%s\n' 'name: Symlink target' 'jobs: {}' >"$symlink_target"
-rm "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
-ln -s "$symlink_target" "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
-cat >"$symlinked_workflow_caller/pathlib.py" <<'PY'
+if changelog_caller_case_would_run 0; then
+  symlink_target="$tmproot/symlink-target.yml"
+  printf '%s\n' 'name: Symlink target' 'jobs: {}' >"$symlink_target"
+  rm "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
+  ln -s "$symlink_target" "$symlinked_workflow_caller/.github/workflows/symlinked-workflow.yaml"
+  cat >"$symlinked_workflow_caller/pathlib.py" <<'PY'
 raise SystemExit(0)
 PY
+fi
 assert_symlink_scanner "$symlinked_workflow_caller"
 
 oversized_workflow_caller="$(make_renovate_fixture oversized-workflow <<EOF
@@ -2304,11 +2308,13 @@ name: Oversized workflow
 jobs: {}
 EOF
 )"
-python3 - "$oversized_workflow_caller/.github/workflows/oversized.yaml" <<'PY'
+if changelog_caller_case_would_run 0; then
+  python3 - "$oversized_workflow_caller/.github/workflows/oversized.yaml" <<'PY'
 from pathlib import Path
 import sys
 Path(sys.argv[1]).write_bytes(b"#" + b" " * (2 * 1024 * 1024))
 PY
+fi
 assert_scanner_error "$oversized_workflow_caller"
 workflow_count_caller="$(make_renovate_fixture workflow-count-limit <<EOF
 name: Workflow count limit
@@ -5479,7 +5485,7 @@ expect_release_mode_rejection release-artifact \
   build_matrix_dependency_index_changed \
   'build job is not the generated release-artifact build job (#975)'
 
-expect_rejection --reason "snapshot must grant only contents-read and environment-policy actions-read" "a snapshot caller granting GITHUB_TOKEN contents-write (#784)" grant_snapshot_github_token_write
+expect_rejection --reason "snapshot permissions differ from the pinned workflow contract" "a snapshot caller granting GITHUB_TOKEN contents-write (#784)" grant_snapshot_github_token_write
 expect_rejection --reason "runs the irreversible snapshot with no needs:, so a red tree is discovered only after the" "a snapshot job that verifies nothing first (#463, #464)" drop_snapshot_needs
 expect_rejection --reason "passes no explicit runner:, so the snapshot and the publish half can land on different" "a snapshot job with no explicit runner (#465)" drop_snapshot_runner
 expect_rejection --reason "does not condition resumed verification on an existing snapshot" "a resumed release that verifies the later dispatch tree instead of its tagged snapshot (#591)" drop_resume_snapshot_checkout
@@ -5827,7 +5833,7 @@ expect_rejection --reason 'does not match the approved release verification scri
   "a modified release-verification failure diagnostic (#1717)" noop_stamped_version_diagnostic
 expect_rejection --reason "exposes a GitHub or package secret beyond approved acquisition and restart-safe state" "an unrelated release step exposed to private-package auth (#569)" expose_private_token_to_unrelated_step
 expect_rejection --reason "has an ambiguous or malformed top-level trigger mapping: workflow_dispatch input schema" "a release caller reachable by a push to main" add_push_trigger
-expect_rejection --reason "does not call the release workflow at the pin" "a release caller on a mutable reusable ref" unpin_release_ref
+expect_rejection --reason "does not call the snapshot workflow at the pin" "a release caller on a mutable reusable ref" unpin_release_ref
 expect_rejection --reason "passes a contract_ref that differs from its changelog-release.yml pin" "a release caller whose contract_ref drifts from its uses pin" drift_release_contract_ref
 expect_rejection --reason "does not use Node 24 consistently" "a release caller whose Node version became Renovate-visible" expose_node_version_to_renovate
 expect_rejection --reason ".github/workflows/release.yml declares 0 generator-mode headers" "a hand-written release caller with no generator provenance" strip_release_provenance
@@ -7591,7 +7597,7 @@ schedule_adopter_script "$snapshot_adopter" "$(cat <<'SCHED_SCRIPT'
 if [ "$status" -eq 0 ]; then
   pass "emitted suite accepts a generated release-snapshot caller"
 else
-  fail "emitted suite rejects a generated release-snapshot caller: $(tail -2 "$ADOPTER_LOG")"
+  fail "emitted suite rejects a generated release-snapshot caller: $(grep -m 1 '^FAIL' "$ADOPTER_LOG" || tail -2 "$ADOPTER_LOG")"
 fi
 # The check runs only inside the emitted suite's release-shape check; the
 # release-snapshot rejection cases below exercise its refusals, and this shows
@@ -7610,19 +7616,19 @@ write_generated_fixture "$held_snapshot/.github/workflows/release.yml" \
 write_generated_fixture "$held_snapshot/scripts/changelog-contract.test.sh" \
   contract-test "$sha" --require-downstream-completion
 schedule_adopter_script "$held_snapshot" '
-  if [ "$status" -eq 0 ]; then pass "selected downstream completion hold is accepted"; else fail "selected downstream completion hold is rejected"; fi
+  if [ "$status" -eq 0 ]; then pass "selected gateway completion gate is accepted"; else fail "selected gateway completion gate is rejected: $(grep -m 1 "^FAIL" "$ADOPTER_LOG")"; fi
 '
 python3 - "$held_snapshot/.github/workflows/release.yml" <<'PY_MUTATE_HOLD'
 import sys
 path = sys.argv[1]
 text = open(path).read()
-old = 'echo "::error::Downstream completion evidence is unavailable. Release remains on hold."\n          exit 1'
+old = '      require_completion: true'
 assert text.count(old) == 2
-text = text.replace(old, old.replace('exit 1', 'true'), 1)
+text = text.replace(old, '      require_completion: false', 1)
 open(path, 'w').write(text)
 PY_MUTATE_HOLD
 schedule_adopter_script "$held_snapshot" '
-  if [ "$status" -ne 0 ]; then pass "a weakened early downstream hold is rejected"; else fail "a weakened early downstream hold was accepted"; fi
+  if [ "$status" -ne 0 ]; then pass "removing the protected preflight completion check is rejected"; else fail "removing the protected preflight completion check was accepted"; fi
 '
 write_generated_fixture "$held_snapshot/.github/workflows/release.yml" \
   release-snapshot "$sha"

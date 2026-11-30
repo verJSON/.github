@@ -1,0 +1,74 @@
+name: policy-gated snapshot release
+
+on:
+  workflow_call:
+    inputs:
+      release_environment:
+        description: Main-only environment containing the release App private key
+        required: true
+        type: string
+      contract_ref:
+        description: Immutable Verjson/.github commit containing this workflow
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      fragments:
+        description: Newline-separated NEXT fragment filenames; empty selects the requested component stream
+        required: false
+        type: string
+        default: ''
+      component:
+        description: Optional component stream; empty selects only unscoped fragments
+        required: false
+        type: string
+        default: ''
+      prefix:
+        description: Version namespace prefix bound to the release selection
+        required: false
+        type: string
+        default: v
+      selection_digest:
+        description: Optional canonical digest of the release selection
+        required: false
+        type: string
+        default: ''
+      runner:
+        description: Optional JSON runner labels; Verjson defaults by visibility, external callers use ubuntu-24.04.
+        required: false
+        type: string
+        default: ''
+      release_app_client_id:
+        description: Client ID for the dedicated release authorization App
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  policy:
+    uses: ./.github/workflows/snapshot-release-policy.yml
+    permissions:
+      id-token: write
+    with:
+      phase: snapshot
+      contract_ref: ${{ inputs.contract_ref }}
+  release:
+    needs: policy
+    uses: ./.github/workflows/changelog-release.yml
+    permissions:
+      actions: read
+      contents: read
+    secrets: inherit
+    with:
+      release_environment: ${{ inputs.release_environment }}
+      snapshot_policy_attempt: ${{ needs.policy.outputs.checked_attempt || 'missing' }}
+      contract_ref: ${{ inputs.contract_ref }}
+      version: ${{ inputs.version }}
+      fragments: ${{ inputs.fragments }}
+      component: ${{ inputs.component }}
+      prefix: ${{ inputs.prefix }}
+      selection_digest: ${{ inputs.selection_digest }}
+      runner: ${{ inputs.runner }}
+      release_app_client_id: ${{ inputs.release_app_client_id }}

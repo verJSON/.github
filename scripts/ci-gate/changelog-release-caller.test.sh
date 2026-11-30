@@ -1497,10 +1497,13 @@ done
 # key, not the substring: contract-test greps for a caller's uses: line.
 reusable_call_pattern='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*[^[:space:]]*\.github/workflows/'
 snapshot_calls="$(grep -cE "$reusable_call_pattern" "$tmp/grants-release-snapshot.yml")"
-if [ "$snapshot_calls" = 1 ]; then
-  pass "the reusable-call pattern finds release-snapshot's one changelog-release.yml call"
+snapshot_edges="$(grep -E "$reusable_call_pattern" "$tmp/grants-release-snapshot.yml" | awk '{print $2}')"
+expected_snapshot_edges="$(printf 'verJSON/.github/.github/workflows/%s@%s\n' \
+  snapshot-release-policy.yml "$sha" changelog-snapshot-policy.yml "$sha" snapshot-release-policy.yml "$sha")"
+if [ "$snapshot_calls" = 3 ] && [ "$snapshot_edges" = "$expected_snapshot_edges" ]; then
+  pass "the reusable-call pattern finds the three pinned snapshot and policy calls"
 else
-  fail "the reusable-call pattern found $snapshot_calls calls in release-snapshot, not 1; the non-workflow check is unproven"
+  fail "the reusable-call pattern must find the three pinned snapshot and policy calls"
 fi
 for excluded_mode in "${non_workflow_modes[@]}"; do
   if ! bash "$gen" "$excluded_mode" "$sha" >"$tmp/non-workflow.out" 2>"$tmp/gen.err"; then

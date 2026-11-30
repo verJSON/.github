@@ -82,6 +82,7 @@ expected_literal_hosted_sites="$(printf '%s\n' \
   $'node-ci.yml:deferred-ci:    runs-on: ubuntu-24.04\nnode-ci-protected.yml:deferred-ci:    runs-on: ubuntu-24.04' \
  $'verjson-ci.yml:ci:    runs-on: ubuntu-24.04\nverjson-ci.yml:reject-profile:    runs-on: ubuntu-24.04\nverjson-ci.yml:reject-public-profile:    runs-on: ubuntu-24.04' \
   $'playwright-profile-hosted-acceptance.yml:hosted-profile-acceptance:    runs-on: ubuntu-24.04' \
+  $'snapshot-release-policy.yml:check:    runs-on: ubuntu-24.04' \
   | sort)"
 
 validate_literal_hosted_inventory() {
@@ -249,6 +250,8 @@ literal_hosted="$(
 #  * `privileged-merge-conformance.yml` — holds the privileged audit token, so
 #    its exact fixed hosted selector prevents mutable variables or a persistent
 #    worker from choosing the token's execution environment (ADR 0089).
+#  * `snapshot-release-policy.yml`'s `check` job — the broker admits only
+#    GitHub-hosted OIDC assertions for this exact policy workflow (ADR 0324).
 #  * `ai-privileged-merge.yml`'s one-minute `cleanup_arm_receipt` job — carries
 #    no secret or environment, receives only a validated artifact ID after the
 #    exact merged head is confirmed, and uses fixed hosted capacity to keep the

@@ -11,6 +11,11 @@ on:
         description: Immutable Verjson/.github commit containing this workflow
         required: true
         type: string
+      snapshot_policy_attempt:
+        description: Successful policy run attempt supplied by the snapshot wrapper
+        required: false
+        type: string
+        default: ''
       version:
         required: true
         type: string
@@ -102,6 +107,11 @@ jobs:
             exit 1
           fi
           echo "Dispatched from $DEFAULT_BRANCH; proceeding."
+      - name: Require snapshot policy from this attempt
+        if: inputs.snapshot_policy_attempt != '' && inputs.snapshot_policy_attempt != github.run_attempt
+        run: |
+          echo '::error::Snapshot policy must be checked again. Re-run all jobs or dispatch a new release.'
+          exit 1
       - name: Validate GitHub App client ID
         id: generated_app_client_id_changelog-release_release_1
         shell: bash

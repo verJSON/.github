@@ -1,0 +1,100 @@
+name: Protected snapshot release policy
+on:
+  workflow_call:
+    inputs:
+      contract_ref:
+        required: true
+        type: string
+      phase:
+        required: true
+        type: string
+      require_completion:
+        type: boolean
+        default: false
+      gateway_completion:
+        type: string
+        default: ''
+      release_version:
+        type: string
+        default: ''
+    outputs:
+      checked_attempt:
+        value: ${{ jobs.check.outputs.checked_attempt }}
+      tag_object:
+        value: ${{ jobs.check.outputs.tag_object }}
+      snapshot_commit:
+        value: ${{ jobs.check.outputs.snapshot_commit }}
+      completion_expires:
+        value: ${{ jobs.check.outputs.completion_expires }}
+
+permissions: {}
+
+jobs:
+  check:
+    name: Resolve protected snapshot policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    outputs:
+      checked_attempt: ${{ steps.attempt.outputs.number }}
+      tag_object: ${{ steps.policy.outputs.tag_object }}
+      snapshot_commit: ${{ steps.policy.outputs.snapshot_commit }}
+      completion_expires: ${{ steps.policy.outputs.completion_expires }}
+    steps:
+      - name: Require current snapshot policy and any applicable gateway completion
+        id: policy
+        if: github.repository_owner_id == '279365001' || inputs.require_completion
+        shell: bash
+        env:
+          CONTRACT_REF: ${{ inputs.contract_ref }}
+          POLICY_PHASE: ${{ inputs.phase }}
+          REQUIRE_COMPLETION: ${{ inputs.require_completion }}
+          GATEWAY_COMPLETION: ${{ inputs.gateway_completion }}
+          RELEASE_VERSION: ${{ inputs.release_version }}
+        run: |
+          python3 -I - <<'PYTHON'
+          from hashlib import sha256
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          from urllib.request import HTTPRedirectHandler, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, request, fp, code, message, headers, newurl):
+                  return None
+
+          ref = os.environ["CONTRACT_REF"]
+          phase = os.environ["POLICY_PHASE"]
+          if not re.fullmatch(r"[0-9a-f]{40}", ref) or phase not in ("preflight", "snapshot", "publish"):
+              raise SystemExit("Invalid immutable snapshot policy contract")
+          # The caller supplies a ref. Only these audited bytes execute with OIDC.
+          audited = {
+                  "snapshot_release_policy_oidc.py": "bfafcf29a09f7fcadd26fe8d87e61ea0fac8dfbfaaad8412ab6bd47458cfcf66",
+                  "snapshot_release_policy.py": "8476c79151fc74f743603453f4b6267f1473d29eeb5aab71ebad3c5b853451fd",
+                  "snapshot_receipt_inspect.py": "2bb2a51ab28fc6bdbae1daf6b562c7420699266396ce0a9989b2018304ced71a",
+                  "snapshot_gateway_completion.py": "e2be79e23e2342b287e1562cbb6109a6b9cd30b12b2730dab5bc22d353507a2e",
+                  "snapshot_completion_route.json": "5b6a44db30d012e801384b1ff987e7ac956909cb3f7ad849208b09477795eb3d",
+          }
+          opener = build_opener(NoRedirect())
+          with tempfile.TemporaryDirectory(prefix="snapshot-policy-") as temporary:
+              root = Path(temporary)
+              for name, expected in audited.items():
+                  url = f"https://raw.githubusercontent.com/verJSON/.github/{ref}/scripts/{name}"
+                  with opener.open(url, timeout=12) as response:
+                      content = response.read(131073)
+                  if len(content) > 131072 or sha256(content).hexdigest() != expected:
+                      raise SystemExit("Snapshot policy contract digest differs")
+                  (root / name).write_bytes(content)
+              mode = "--require-completion" if os.environ["REQUIRE_COMPLETION"] == "true" else "--require-ordinary"
+              run = subprocess.run([sys.executable, "-IB", str(root / "snapshot_release_policy_oidc.py"),
+                                    mode, phase, ref], timeout=100)
+              raise SystemExit(run.returncode)
+          PYTHON
+      - name: Record the checked run attempt
+        id: attempt
+        shell: bash
+        run: printf 'number=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
