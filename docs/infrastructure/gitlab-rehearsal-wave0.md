@@ -92,8 +92,10 @@ instance, not only the rehearsal group. The conditions are:
   beyond `glab`'s own login, which uses the system keyring (`glab auth login
   --use-keyring`) where the workstation has one, and otherwise a configuration file
   readable only by the operator;
-- `operator_token_ok` (`env.sh`) passes at §2.1, §3 and §11: the token is active, expires
-  on 2026-12-30, belongs to `root`, and is the exact token §2.1 recorded in `<work>`;
+- `operator_token_ok` (`env.sh`) passes at §2.1 and at the start of every block that
+  writes to GitLab through `glab` (§3, §4, §5, §6, §9 and §11): the token is active,
+  expires on 2026-12-30, belongs to `root`, and is the exact token §2.1 recorded in
+  `<work>`;
 - teardown revokes it last and proves the revocation (§11, *Revoke the operator token*),
   and the receipt records it (§12). If teardown has not revoked it when the window
   closes, the owner revokes it in the GitLab UI then and records that on #1264.
@@ -327,7 +329,8 @@ use_source_writer() {
 # wave0_lfs_free <git-dir> <rev-list arguments>: exit 0 only when no commit reachable
 # from the selected refs has a .gitattributes, at any depth, that sets filter=lfs, and no
 # reachable blob is an LFS pointer. Exit 3 when LFS is found; exit 1 when history cannot
-# be read completely.
+# be read completely. -m and --full-history are both deliberate: without them `git log`
+# simplifies history and skips a side branch merged away with --no-ff.
 wave0_lfs_free() {
   local git_dir=$1 attributes blobs oid n; shift
   attributes=$(git -C "$git_dir" log -m --full-history --no-renames --format= --raw --no-abbrev "$@" \
@@ -536,7 +539,7 @@ wave0_source_preflight() {
     3) echo "STOP: $r uses Git LFS in history reachable from a branch or tag"; fail=1 ;;
     *) echo "STOP: cannot read the full history of $r"; fail=1 ;;
   esac
-  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 \
+  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | LC_ALL=C sort -k2 \
     > "$WORK/$r.pre.refs" || { echo "STOP: cannot list the refs of $r"; return 1; }
   echo "$r: $(wc -l < "$WORK/$r.pre.refs") head and tag refs," \
     "$(git -C "$git_dir" for-each-ref refs/tags/ | wc -l) tags"
@@ -575,6 +578,7 @@ rehearsal_group >/dev/null
 
 ```sh
 . '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
 snapshot_ok projects || { echo 'STOP: invalid project snapshot'; exit 1; }
 g=$(rehearsal_group) || { echo 'STOP: cannot prove rehearsal group ownership'; exit 1; }
 gid=$(jq -er .id <<<"$g")
@@ -634,6 +638,7 @@ group service account, stop: never fall back to a user, administrator or `root` 
 
 ```sh
 . '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
 gid=$(captured_id "$WORK/group.id") || { echo 'STOP: no verified group receipt'; exit 1; }
 rehearsal_group >/dev/null || { echo 'STOP: cannot prove rehearsal group ownership'; exit 1; }
 for snap in users deploy_keys; do snapshot_ok "$snap" || { echo "STOP: invalid pre-$snap.json"; exit 1; }; done
@@ -836,6 +841,7 @@ Run it for each repository, then set and check the default branch:
 
 ```sh
 . '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
 for r in $REPOS; do
   bash "$WORK/sync.sh" "$r"
   gl -X PUT "projects/$(pid "$r")" -f default_branch="$(cat "$WORK/$r.default")" >/dev/null
@@ -1083,8 +1089,9 @@ printf '%s\n' "$oid" > "$receipt"
    GitHub and GitLab callers of the repository's portable, credentialless workload,
    which the amendment that chooses the repository names. Push with the block above.
    Do not merge it.
-2. **Admit the branch on GitLab.** Protect `rehearsal/*` on the GitLab project, pushable
-   only by the deploy key, as in §5.5, so the protected-only runner admits it. Set
+2. **Admit the branch on GitLab.** In a block that starts with `operator_token_ok`, as §5
+   does, protect `rehearsal/*` on the GitLab project, pushable only by the deploy key, as
+   in §5.5, so the protected-only runner admits it. Set
    `builds_access_level` to `enabled`. If the generator writes the caller somewhere other
    than `.gitlab-ci.yml`, set `ci_config_path` to that path.
 3. **Run the GitLab leg.** Run `sync.sh "$WAVE0_CI_REPO"`. The mirror push creates the
@@ -1326,7 +1333,7 @@ After teardown, by hand:
 . '<work>/env.sh'
 fail=0
 for r in $REPOS; do
-  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 \
+  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | LC_ALL=C sort -k2 \
     | diff -u "$WORK/$r.pre.refs" - || { echo "FAIL: GitHub refs of $r differ from preflight"; fail=1; }
 done
 for kind in users runners/all projects deploy_keys; do
@@ -1395,6 +1402,8 @@ if [ "$rc" = 0 ] || ! grep -q '(HTTP 401)' "$WORK/revoke.err"; then
   exit 1
 fi
 echo 'REVOKED: the operator token (GitLab answers HTTP 401)'
+# Do not leave the revoked credential stored on the workstation.
+glab auth logout --hostname "$GL_HOST" >/dev/null 2>&1 || echo 'WARN: remove the stored glab login by hand' >&2
 ```
 
 ## 12. Receipt

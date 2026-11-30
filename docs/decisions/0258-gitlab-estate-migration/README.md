@@ -536,8 +536,8 @@ the retained dissent, is posted on
   two-factor authentication: `read_api` for plan §0 to §2, then `api` through teardown,
   each expiring by the day after the window and revoked after use. For wave 0, the owner
   accepted the residual risk of the existing all-scope `root` token (expiry 2026-12-30)
-  instead. The plan checks that the token in use is exactly that one at §2.1, §3 and
-  §11. It revokes the token last, counts it revoked only on an HTTP 401, and records the
+  instead. The plan records that token's ID at §2.1 and refuses any other credential at
+  the start of every block that writes to GitLab. It revokes the token last, counts it revoked only on an HTTP 401, and records the
   result in the receipt.
 - **Q3-A. Out-of-plan instance state.** Before the go-ahead takes effect, the private
   operational record lists:

@@ -60,7 +60,8 @@ git -C "$build" push -q "$scratch/$fixture/github.git" v1
 printf '%s\n' '#!/bin/sh' 'case $1 in refs/tags/*) echo "protected tag" >&2; exit 1 ;; esac' > "$dest/hooks/update"
 chmod +x "$dest/hooks/update"
 before=$(refs "$dest"); map=$(cat "$FIXTURE_WORK/demo.sync.refs")
-if bash "$scratch/section-6" demo >/dev/null 2>&1; then echo 'A rejected tag did not fail the sync' >&2; exit 1; fi
+if output=$(bash "$scratch/section-6" demo 2>&1); then echo 'A rejected tag did not fail the sync' >&2; exit 1; fi
+[[ $output == *'protected tag'* ]] || { echo "The sync failed before the push: $output" >&2; exit 1; }
 [[ $(refs "$dest") == "$before" ]] || { echo 'A rejected tag left branch updates on GitLab' >&2; exit 1; }
 [[ $(cat "$FIXTURE_WORK/demo.sync.refs") == "$map" ]] || { echo 'A failed sync replaced the ref map' >&2; exit 1; }
 
@@ -73,6 +74,33 @@ output=$(bash "$scratch/section-6" demo 2>&1) || rc=$?
 [[ $rc == 3 && $output == *'REFUSE demo: Git LFS in history reachable from GitHub'* ]] \
   || { echo "LFS drift after preflight was not refused: $rc $output" >&2; exit 1; }
 [[ $(refs "$dest") == "$before" ]]
+
+# Ref-policy refusals: exit 3 with the reason, before any push or ref map change.
+for fixture in moved-tag deleted-tag rewound-default; do
+  arrange "$fixture"
+  git -C "$build" tag -a -m release v1 main
+  git -C "$build" push -q "$scratch/$fixture/github.git" v1
+  git -C "$build" push -q "$dest" v1
+  git ls-remote "$scratch/$fixture/github.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | LC_ALL=C sort -k2 > "$FIXTURE_WORK/demo.sync.refs"
+  case $fixture in
+    moved-tag)
+      source_commit main next
+      git -C "$scratch/$fixture/github.git" update-ref refs/tags/v1 "$(git -C "$build" rev-parse HEAD)"
+      expected='REFUSE demo: tag v1 moved or was deleted on GitHub' ;;
+    deleted-tag)
+      git -C "$scratch/$fixture/github.git" update-ref -d refs/tags/v1
+      expected='REFUSE demo: tag v1 moved or was deleted on GitHub' ;;
+    rewound-default)
+      git -C "$build" switch -q --orphan other && git -C "$build" commit -q --allow-empty -m other
+      git -C "$build" push -q --force "$scratch/$fixture/github.git" other:main
+      expected='REFUSE demo: main on GitHub is not a fast-forward of GitLab'"'"'s' ;;
+  esac
+  before=$(refs "$dest"); map=$(cat "$FIXTURE_WORK/demo.sync.refs"); rc=0
+  output=$(bash "$scratch/section-6" demo 2>&1) || rc=$?
+  [[ $rc == 3 ]] && grep -qxF "$expected" <<<"$output" \
+    || { echo "$fixture was not refused: $rc $output" >&2; exit 1; }
+  [[ $(refs "$dest") == "$before" && $(cat "$FIXTURE_WORK/demo.sync.refs") == "$map" ]]
+done
 
 fixture=deleted-branch; arrange "$fixture"
 source_commit main next

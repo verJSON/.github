@@ -19,6 +19,7 @@ REPOS=demo
 GL_HOST=fixture.invalid
 pid() { cat "$WORK/$1.project.id"; }
 rehearsal_group() { echo '{"id":4}'; }
+operator_token_ok() { [[ $scenario != other-credential ]]; }
 log() { printf '%s\n' "$*" >> "$WORK/writes"; }
 key_response() {
   local body=$1 id=$2 fp
@@ -82,13 +83,15 @@ bash "$scratch/fake" "$work" accepted 2>/dev/null
 [[ ! -e $work/token-active ]]
 grep -qx 'POST protected_tags' "$work/writes"
 
-for scenario in sa-rejected sa-wrong-identity retry wrong-fingerprint wrong-project; do
+for scenario in other-credential sa-rejected sa-wrong-identity retry wrong-fingerprint wrong-project; do
   work=$(arrange "$scenario")
   if [[ $scenario == retry ]]; then printf '9\n' > "$work/sa.id"; fi
   if output=$(bash "$scratch/fake" "$work" "$scenario" 2>&1); then
     echo "Unverified §5 create accepted for $scenario" >&2; exit 1
   fi
   case $scenario in
+    other-credential)
+      [[ $output == 'STOP: the GitLab credential is not the one §0 approved' && ! -e $work/writes && ! -e $work/sa.id ]] ;;
     sa-*)
       [[ $output == *'STOP: service account creation outcome unverified'* ]]
       [[ -f $work/sa.id && ! -s $work/sa.id && $(cat "$work/writes") == 'POST service_accounts' ]] ;;

@@ -100,13 +100,16 @@ for scenario in pages-enabled environments-enabled releases-enabled; do
   fi
   [[ $output == 'STOP: demo settings did not read back as requested' ]]
 done
-work=$scratch/other-credential
-mkdir "$work"
-printf '[]\n' > "$work/pre-groups.json"
-cp "$scratch"/section-3 "$work/"
-if output=$(bash "$scratch/fake" "$work" other-credential 3 2>&1); then
-  echo 'Group creation ran on an unapproved GitLab credential' >&2
-  exit 1
-fi
-[[ $output == 'STOP: the GitLab credential is not the one §0 approved' && ! -e $work/writes && ! -e $work/group.id ]]
+for section in 3 4; do
+  work=$scratch/other-credential-$section
+  mkdir "$work"
+  printf '[]\n' > "$work/pre-groups.json"
+  printf '[]\n' > "$work/pre-projects.json"
+  cp "$scratch/section-$section" "$work/"
+  if output=$(bash "$scratch/fake" "$work" other-credential "$section" 2>&1); then
+    echo "§$section ran on an unapproved GitLab credential" >&2
+    exit 1
+  fi
+  [[ $output == 'STOP: the GitLab credential is not the one §0 approved' && ! -e $work/writes ]]
+done
 printf 'Wave 0 create receipt tests passed\n'

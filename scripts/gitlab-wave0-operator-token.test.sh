@@ -13,6 +13,8 @@ awk '/^\*\*Revoke the operator token\*\*/{section=1} section && /^\x60\x60\x60sh
 {
   sed -n "/^WAVE0_OPERATOR_TOKEN_EXPIRES='[0-9-]*'$/p; /^operator_token_ok() {$/,/^}$/p" "$runbook"
   cat <<'FAKE'
+GL_HOST=fixture.invalid
+glab() { [[ $* == 'auth logout --hostname fixture.invalid' ]] && touch "$WORK/logged-out"; }
 gl() {
   case "$*" in
     user)
@@ -63,7 +65,7 @@ for scenario in accepted other-token different-token inactive other-user not-adm
   rc=0; output=$(bash "$scratch/revoke" "$work" "$scenario" 2>&1) || rc=$?
   case $scenario in
     accepted)
-      [[ $rc == 0 && $output == *'REVOKED: the operator token (GitLab answers HTTP 401)'* ]] ;;
+      [[ $rc == 0 && $output == *'REVOKED: the operator token (GitLab answers HTTP 401)'* && -e $work/logged-out ]] ;;
     other-token|different-token|inactive|other-user|not-admin)
       [[ $rc != 0 && $output == *'STOP: the GitLab credential is not the one §0 approved'* && ! -e $work/writes ]] ;;
     *)
