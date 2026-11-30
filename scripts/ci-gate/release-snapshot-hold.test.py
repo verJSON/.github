@@ -81,6 +81,41 @@ class SnapshotCompletionHold(unittest.TestCase):
     def test_ordinary_snapshot_has_no_completion_binding(self):
         self.assertNotIn('Bind the release to the authenticated gateway completion', generate('release-snapshot'))
 
+    def test_release_write_uses_deadline_after_github_lookup(self):
+        workflow = generate('release-snapshot', FLAG)
+        step = workflow.split('      - name: Publish the snapshot release notes\n', 1)[1]
+        command = step.split('        run: |\n', 1)[1]
+        script = "\n".join(line.removeprefix("          ") for line in command.splitlines())
+        shell = """
+gh() {
+    case "$2" in
+        view) touch looked-up; printf '%s' "$EXISTING_TAG" ;;
+        create|edit) printf '%s' "$2" > written ;;
+        *) return 90 ;;
+    esac
+}
+date() {
+    if [ -e looked-up ]; then printf '%s' "$AFTER_LOOKUP"; else printf 100; fi
+}
+""" + script
+        for existing_tag, operation in (("", "create"), ("v1", "edit")):
+            for after_lookup, expected in (("119", operation), ("120", None)):
+                with self.subTest(operation=operation, after_lookup=after_lookup), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    (root / "CHANGELOG").mkdir()
+                    (root / "CHANGELOG" / "v1.md").write_text("Immutable notes\n")
+                    env = {**os.environ, "VERSION": "v1", "EXISTING_TAG": existing_tag,
+                           "AFTER_LOOKUP": after_lookup, "COMPLETION_EXPIRES": "120"}
+                    result = subprocess.run(["bash", "-e", "-c", shell], cwd=root, env=env, capture_output=True)
+                    self.assertTrue((root / "looked-up").exists())
+                    if expected is None:
+                        self.assertIn(b"Gateway completion expired before the GitHub Release write", result.stdout)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertFalse((root / "written").exists())
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual((root / "written").read_text(), expected)
+
     def test_policy_flag_rejected_for_unrelated_modes_and_duplicates(self):
         for args in [('release-node', FLAG), ('release-snapshot', FLAG, FLAG)]:
             result = subprocess.run(['bash', str(GENERATOR), args[0], PIN, *args[1:]], capture_output=True)

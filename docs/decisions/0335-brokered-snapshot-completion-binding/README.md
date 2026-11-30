@@ -31,6 +31,8 @@ GitHub policy and the exact frozen-tag ruleset revision. The attestation must
 bind the exact repository, version, tag object, receipt digest, and subject
 digest. The reader revokes the scoped GitHub token on both success and refusal.
 The prior branch-scoped pilot can still use its exact pinned binding.
+The generated publisher checks the completion deadline again after looking up
+the GitHub Release, immediately before requesting creation or editing.
 
 ## Consequences
 
