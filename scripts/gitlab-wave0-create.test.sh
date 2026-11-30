@@ -19,6 +19,7 @@ GL_GROUP_MARKER='fixture marker'
 REPOS=demo
 pid() { cat "$WORK/$1.project.id"; }
 rehearsal_group() { echo '{"id":4}'; }
+operator_token_ok() { [[ ${scenario-} != other-credential ]]; }
 gl() {
   case "$*" in
     '-X POST groups '*)
@@ -93,4 +94,13 @@ if output=$(bash "$scratch/fake" "$work" feature-enabled 4 2>&1); then
   exit 1
 fi
 [[ $output == 'STOP: demo settings did not read back as requested' ]]
+work=$scratch/other-credential
+mkdir "$work"
+printf '[]\n' > "$work/pre-groups.json"
+cp "$scratch"/section-3 "$work/"
+if output=$(bash "$scratch/fake" "$work" other-credential 3 2>&1); then
+  echo 'Group creation ran on an unapproved GitLab credential' >&2
+  exit 1
+fi
+[[ $output == 'STOP: the GitLab credential is not the one §0 approved' && ! -e $work/writes && ! -e $work/group.id ]]
 printf 'Wave 0 create receipt tests passed\n'

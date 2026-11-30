@@ -23,6 +23,7 @@ GL_GROUP_MARKER=fixture-marker
 GH_ORG=fixture
 REPOS=demo
 snapshot_ok() { jq -e 'type == "array"' "$WORK/pre-$1.json" >/dev/null; }
+operator_token_ok() { [[ $scenario != other-credential ]]; }
 rehearsal_group_lookup() {
   if [[ $scenario == missing-group-live-account ]]; then return 4; fi
   gl_get groups/4
@@ -94,11 +95,12 @@ FAKE
 sed -n '/^captured_id() {$/,/^}$/p; /^rehearsal_group() {$/,/^}$/p; /^wave0_run_id() {$/,/^}$/p' "$runbook" >> "$scratch/fake"
 printf '. "$WORK/teardown"\n' >> "$scratch/fake"
 
-for scenario in unknown-project bad-project-marker unknown-key failed-key-list unknown-account other-run-account \
+for scenario in other-credential unknown-project bad-project-marker unknown-key failed-key-list unknown-account other-run-account \
   descendant project-account omitted-project mismatched-group unknown-group-runner unknown-project-runner \
   omitted-account unreadable-account missing-group-live-account \
   empty-receipt recorded-runner-unattested recorded-runner-present; do
   case $scenario in
+    other-credential) expected='the GitLab credential is not the one §0 approved' ;;
     unknown-project) expected='project has no matching create receipt' ;;
     bad-project-marker) expected='project path, namespace or marker changed' ;;
     unknown-key) expected='deploy key has no matching create receipt' ;;

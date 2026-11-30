@@ -307,6 +307,7 @@ docs	bash scripts/gitlab-wave0-repos.test.sh
 docs	bash scripts/gitlab-wave0-preflight.test.sh
 docs	bash scripts/gitlab-wave0-mirror-identity.test.sh
 docs	bash scripts/gitlab-wave0-sync.test.sh
+docs	bash scripts/gitlab-wave0-operator-token.test.sh
 merge-gate	python3 scripts/ci-gate/app-slug-fail-closed.test.py
 merge-gate	bash scripts/ci-gate/orphaned-authorization-recovery.test.sh
 merge-gate	bash scripts/assert-no-deferred-checks.test.sh

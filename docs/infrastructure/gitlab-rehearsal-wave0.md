@@ -63,6 +63,38 @@ Any change to repository Actions settings stays with the source owner.
 §2.2 stops with the missing permission named when a listing is refused. Neither token is
 ever printed, written into `<work>`, or passed on a command line.
 
+### GitLab operator credential (ARB Q5-A)
+
+**Default, from wave 1 on.** Exactly one GitLab credential is in the operator
+environment at a time. It is newly issued for a named, non-`root` administrator who uses
+two-factor authentication:
+
+- scopes exactly `read_api` for §0 to §2;
+- replaced by a token with scopes exactly `api` from §3 through teardown;
+- each expires no later than the day after the window;
+- each is revoked when it is replaced or after its last use, and the receipt records the
+  verified revocation.
+
+A `root` identity needs an owner exception recorded on the tracking issue, and then only
+as a newly minted token with the same exact scopes and expiry. The §5 one-day
+service-account token is the one exception to "exactly one": §5 mints, uses and revokes
+it inside a single block.
+
+**Wave 0: owner-accepted deviation.** The owner accepted the residual risk of running
+wave 0 on the existing all-scope `root` token, which expires on 2026-12-30, instead of
+the narrowed per-phase tokens
+([go-ahead](https://github.com/verJSON/.github/issues/1264#issuecomment-7289239804)).
+Its scopes include `sudo` and `admin_mode`, so a leak during the window exposes the whole
+instance, not only the rehearsal group. The conditions are:
+
+- it is the only GitLab credential in the operator environment;
+- its value never appears in a file, log, argument list or persistent configuration
+  beyond `glab`'s own login;
+- `operator_token_ok` (`env.sh`) passes at §2.1, §3 and §11: the token is active, expires
+  on 2026-12-30, and belongs to `root`;
+- teardown revokes it last and proves the revocation (§11, *Revoke the operator token*),
+  and the receipt records it (§12).
+
 **Run every block as a script.** Save it to a file and run it with `bash block.sh`.
 Never paste a block into an interactive shell: its `set -e` would end your session, and
 its settings would stay in that shell afterwards. Every block after §1's first starts by
@@ -73,6 +105,19 @@ sourcing `<work>/env.sh` (§1).
 - [ ] ARB has approved ADR 0258 and this plan.
 - [ ] The owner's go-ahead is recorded on #1264. It names the operator and the window,
       and says whether the CI leg (§9) is in scope.
+- [ ] The GitLab operator credential is the one the go-ahead approves (*GitLab operator
+      credential* above), and it is the only one in the operator environment.
+- [ ] The private operational record lists, with unknowns flagged, the instance state
+      that lies outside this plan (ARB Q3-A). None of it is written in this public
+      repository:
+  - the empty `unrwly` project in the production group. It was created before any wave
+    gate, outside ADR 0258's wave order; nobody fills it by hand. Its GitHub counterpart
+    is wave 2 by rule, so its production wave must handle the pre-existing path;
+  - another administrator's personal test project: owner, purpose, and whether CI and
+    shared runners stay on;
+  - the active non-administrator user without two-factor authentication;
+  - the stale `verjson-ci` and `verjson-git-runners` copies, with their runners and
+    credentials. No wave touches them before wave 3.
 - [ ] Run every block from the same immutable runbook commit that both forge owners
       reviewed for this window. Record the commit and verify the checkout before
       extracting or running any block.
@@ -123,6 +168,14 @@ case $WORK in *[[:space:]]*) echo 'STOP: <work> must not contain whitespace' >&2
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_TERMINAL_PROMPT=0
 GL_GROUP_MARKER='ADR 0258 wave 0 rehearsal. Disposable.'
 gl() { glab api --hostname "$GL_HOST" "$@"; }
+# The GitLab credential §0 approved for this window. Wave 0: the owner-accepted existing
+# root token, which expires on this date (ADR 0258 amendment 2026-11-30).
+WAVE0_OPERATOR_TOKEN_EXPIRES='2026-12-30'
+operator_token_ok() {
+  gl personal_access_tokens/self 2>/dev/null | jq -se --arg exp "$WAVE0_OPERATOR_TOKEN_EXPIRES" '
+    length == 1 and (.[0] | .active == true and .revoked == false and .expires_at == $exp)' >/dev/null \
+    && gl user 2>/dev/null | jq -se 'length == 1 and (.[0] | .is_admin == true and .username == "root")' >/dev/null
+}
 pid() { cat "$WORK/$1.project.id"; }
 # gl_get <path>: print the body. Exit 0 if found, 4 only on HTTP 404, 1 on anything else.
 gl_get() {
@@ -369,6 +422,7 @@ wave0_privileged_mfa() {
   done
 }
 wave0_privileged_mfa || fail=1
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; fail=1; }
 gl --paginate 'groups?per_page=100&all_available=true' | jq -s -e --arg g "$GL_GROUP" \
   'add | all(.[]; .full_path != $g)' >/dev/null || { echo "STOP: $GL_GROUP already exists"; fail=1; }
 # Visibility: no GitLab project may be more visible than its GitHub repository.
@@ -482,6 +536,7 @@ exit "$fail"
 
 ```sh
 . '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
 snapshot_ok groups || { echo 'STOP: invalid group snapshot'; exit 1; }
 reserve_receipt "$WORK/group.id"
 group_id=$(jq -n --arg g "$GL_GROUP" --arg m "$GL_GROUP_MARKER" '{name: $g, path: $g, visibility: "private",
@@ -1108,6 +1163,7 @@ confirm_captured_account_absent() {
   [ "$rc" = 4 ] || stop 'captured service account is not confirmed absent'
 }
 gl user | jq -e '.is_admin == true' >/dev/null || stop 'GitLab administrator required'
+operator_token_ok || stop 'the GitLab credential is not the one §0 approved'
 for snap in groups projects users deploy_keys runners; do
   snapshot_ok "$snap" || stop "missing or invalid pre-$snap.json"
 done
@@ -1301,9 +1357,31 @@ GitLab deletes users in a background job. If only the service account still show
 Teardown does not remove the rehearsal projects from backups already taken. Under
 ADR 0256 they persist for up to 400 days (ADR 0258 §8).
 
+**Revoke the operator token** (owner-accepted deviation, ARB Q5-A). Run it last: after
+the readback above has passed, and after every other GitLab read this window needs. It
+also runs when the rehearsal stopped, once teardown is done or recorded as unresolved.
+From then on, no GitLab call in this plan works.
+
+```sh
+. '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
+gl -X DELETE personal_access_tokens/self >/dev/null 2>&1 || true
+# Only an HTTP 401 proves revocation. Any other answer leaves the token's state unknown.
+rc=0; gl personal_access_tokens/self >/dev/null 2>"$WORK/revoke.err" || rc=$?
+if [ "$rc" = 0 ] || ! grep -q '(HTTP 401)' "$WORK/revoke.err"; then
+  echo 'FAIL: the operator token still answers or its state is unknown; revoke it in the UI and record it' >&2
+  exit 1
+fi
+echo 'REVOKED: the operator token (GitLab answers HTTP 401)'
+```
+
 ## 12. Receipt
 
 Post this on #1264. Leave out hostnames, IDs, keys, fingerprints and paths.
+
+`PASS` or `PARTIAL` needs §0 to §8 to have completed successfully; with the CI leg
+blocked, the result is `PARTIAL`. A run that stopped is a failed run (`FAIL`) even when
+its teardown was clean, and unresolved cleanup is recorded as such.
 
 ```text
 ADR 0258 wave 0 rehearsal: <PASS | FAIL | PARTIAL>
@@ -1314,6 +1392,7 @@ Negative tests (§8.1): <pass | fail with reason>
 Probes (§8.2): branch create/delete <pass>; tag protected <pass>; moved and missing tags refused <pass>
 Tag coverage: <tags mirrored per repository; annotated or signed tag objects proven | none, owed by wave 1>
 CI comparison (§10): <same commit, digest and normalized outcome; injected failure | n/a>
-Teardown readback (§11): <pass | fail>
+Teardown readback (§11): <pass | fail | unresolved cleanup: list>
+Operator token: <revoked, HTTP 401 verified | not revoked: reason>   Credential: <owner-accepted existing root token (Q5-A deviation) | per-phase tokens>
 Deviations from this plan: <none | list>
 ```
