@@ -47,18 +47,17 @@ ADR 0256 §7.
 | `<sha>`, `<run-id>`, `<job-id>` | The commit and the runs being compared (§9, §10) |
 
 `glab` must already be logged in to `<gitlab-host>` as an administrator. For read-only
-inventory and verification, `gh` must be logged in to GitHub with one of these:
-
-- a fine-grained token with *Metadata: read*, *Contents: read*, *Webhooks: read*,
-  *Secrets: read* and the read permissions named in §2.2, on the three repositories;
-- or a classic token with the `repo` scope, held by a user with the admin role on the
-  three repositories, used only for read operations.
+inventory and verification, `gh` must be logged in to GitHub with a classic token with
+the `repo` and `read:packages` scopes, held by a user with the admin role on the three
+repositories, used only for read operations.
+GitHub Packages answers only classic tokens, so a fine-grained token makes §2.2 stop at
+the package listing.
 
 Source mutations in §8.2 and §9 require a separate fine-grained writer profile for the
 single approved fixture, using an owner-verified identity and a separate `GH_CONFIG_DIR`
-outside `<work>`. The three-repository profile and classic fallback cannot authorize
-those writes. Grant *Contents: write* for that fixture. For §9, grant *Workflows: write*
-only for the reviewed caller and *Actions: write* only for the approved dispatch.
+outside `<work>`. The read-only profile cannot authorize those writes. Grant
+*Contents: write* for that fixture. For §9, grant *Workflows: write* only for the
+reviewed caller and *Actions: write* only for the approved dispatch.
 Any change to repository Actions settings stays with the source owner.
 
 §2.2 stops with the missing permission named when a listing is refused. Neither token is
@@ -247,6 +246,29 @@ use_source_writer() {
   assert_target_fixture "$repo" \
     || { echo 'STOP: target fixture identity changed' >&2; return 1; }
 }
+# wave0_lfs_free <git-dir> <rev-list arguments>: exit 0 only when no commit reachable
+# from the selected refs has a .gitattributes, at any depth, that sets filter=lfs, and no
+# reachable blob is an LFS pointer. Exit 3 when LFS is found; exit 1 when history cannot
+# be read completely.
+wave0_lfs_free() {
+  local git_dir=$1 attributes blobs oid n; shift
+  attributes=$(git -C "$git_dir" log -m --no-renames --format= --raw --no-abbrev "$@" \
+    -- ':(glob)**/.gitattributes' | awk '$4 !~ /^0+$/ { print $4 }' | LC_ALL=C sort -u) || return 1
+  blobs=$(git -C "$git_dir" rev-list --objects "$@" | cut -d' ' -f1 \
+    | git -C "$git_dir" cat-file --batch-check='%(objecttype) %(objectsize) %(objectname)' \
+    | awk '$NF == "missing" { bad = 1 } $1 == "blob" && $2 < 1024 { print $3 } END { exit bad }') \
+    || return 1
+  for oid in $attributes; do
+    n=$(git -C "$git_dir" cat-file blob "$oid" | { LC_ALL=C grep -c 'filter=lfs' || [ $? = 1 ]; }) \
+      || return 1
+    [ "$n" = 0 ] || return 3
+  done
+  for oid in $blobs; do
+    n=$(git -C "$git_dir" cat-file blob "$oid" \
+      | { LC_ALL=C grep -c '^version https://git-lfs\.github\.com/spec/' || [ $? = 1 ]; }) || return 1
+    [ "$n" = 0 ] || return 3
+  done
+}
 ssh_with() {
   printf 'ssh -F none -i %q -o IdentitiesOnly=yes -o IdentityAgent=none -o UserKnownHostsFile=%q -o StrictHostKeyChecking=yes' \
     "$WORK/$1" "$WORK/known_hosts"
@@ -364,6 +386,15 @@ something to work around in the rehearsal.
 
 ### 2.2 The three GitHub repositories
 
+Wave 1's rule (ADR 0258 §3) admits no release, environment, repository Actions secret or
+linked package, and no repository uses Git LFS. This block stops on any of them, and on
+any listing it cannot read completely. A listing that GitHub refuses is never read as
+empty. LFS is searched across the full history of every branch and tag, not only the
+default branch's tip.
+
+Package listings are organization-wide and answer only a classic token with
+`read:packages`; a fine-grained token cannot read them.
+
 ```sh
 . '<work>/env.sh'
 fail=0
@@ -378,21 +409,57 @@ none() {
     *) echo "STOP: $r has $n $1"; return 1 ;;
   esac
 }
-for r in $REPOS; do
-  gh api "repos/$GH_ORG/$r" --jq '[.full_name, .visibility, .archived, .default_branch] | @tsv'
-  gh api "repos/$GH_ORG/$r" --jq .default_branch > "$WORK/$r.default"
-  gh api "repos/$GH_ORG/$r" | jq -er '.id | select(type == "number" and . > 0 and . == floor)' \
-    > "$WORK/$r.github.id"
-  [ "$(gh api "repos/$GH_ORG/$r" --jq .archived)" = false ] || { echo "STOP: $r archived"; fail=1; }
+# linked_packages <repo>: how many organization packages, of any type, link to it.
+linked_packages() {
+  local type n total=0
+  for type in npm maven rubygems docker nuget container; do
+    n=$(gh api --paginate "orgs/$GH_ORG/packages?package_type=$type&per_page=100" 2>/dev/null \
+      | jq -se --arg repo "$GH_ORG/$1" '
+        if length > 0 and all(.[]; type == "array")
+        then [add[] | select((.repository.full_name // "" | ascii_downcase) == ($repo | ascii_downcase))]
+          | length
+        else error("unreadable package listing") end' 2>/dev/null) || return 1
+    total=$((total + n))
+  done
+  printf '%s\n' "$total"
+}
+wave0_source_preflight() {
+  local r=$1 fail=0 meta n rc git_dir
+  meta=$(gh api "repos/$GH_ORG/$r" 2>/dev/null) \
+    && jq -e '.id | type == "number" and . > 0 and . == floor' <<<"$meta" >/dev/null \
+    || { echo "STOP: cannot read $r"; return 1; }
+  jq -r '[.full_name, .visibility, .archived, .default_branch] | @tsv' <<<"$meta"
+  jq -r .default_branch <<<"$meta" > "$WORK/$r.default"
+  jq -r .id <<<"$meta" > "$WORK/$r.github.id"
+  [ "$(jq -r .archived <<<"$meta")" = false ] || { echo "STOP: $r archived"; fail=1; }
   none 'webhooks' 'Webhooks: read' "repos/$GH_ORG/$r/hooks" length || fail=1
   none 'Actions secrets' 'Secrets: read' "repos/$GH_ORG/$r/actions/secrets" .total_count || fail=1
   none 'environments' 'Actions: read' "repos/$GH_ORG/$r/environments" .total_count || fail=1
-  if gh api "repos/$GH_ORG/$r/contents/.gitattributes" --jq .content 2>/dev/null | base64 -d | grep -q 'filter=lfs'; then
-    echo "STOP: $r uses Git LFS"; fail=1
+  none 'releases' 'Contents: read' "repos/$GH_ORG/$r/releases?per_page=100" length || fail=1
+  if n=$(linked_packages "$r"); then
+    [ "$n" = 0 ] || { echo "STOP: $r has $n linked packages"; fail=1; }
+  else
+    echo "STOP: cannot list packages linked to $r; gh needs a classic token with read:packages"; fail=1
   fi
-  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 > "$WORK/$r.pre.refs"
-  echo "$r: $(wc -l < "$WORK/$r.pre.refs") head and tag refs"
-done
+  git_dir="$WORK/$r.preflight.git"
+  rm -rf "$git_dir" && git init --bare -q "$git_dir"
+  git -C "$git_dir" fetch -q --no-tags "https://github.com/$GH_ORG/$r.git" \
+    '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 2>/dev/null \
+    && git -C "$git_dir" rev-parse -q --verify "refs/heads/$(cat "$WORK/$r.default")" >/dev/null \
+    || { echo "STOP: cannot fetch the full history of $r"; return 1; }
+  rc=0; wave0_lfs_free "$git_dir" --all || rc=$?
+  case $rc in
+    0) ;;
+    3) echo "STOP: $r uses Git LFS in history reachable from a branch or tag"; fail=1 ;;
+    *) echo "STOP: cannot read the full history of $r"; fail=1 ;;
+  esac
+  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 \
+    > "$WORK/$r.pre.refs" || { echo "STOP: cannot list the refs of $r"; return 1; }
+  echo "$r: $(wc -l < "$WORK/$r.pre.refs") head and tag refs," \
+    "$(git -C "$git_dir" for-each-ref refs/tags/ | wc -l) tags"
+  return "$fail"
+}
+for r in $REPOS; do wave0_source_preflight "$r" || fail=1; done
 exit "$fail"
 ```
 
