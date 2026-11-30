@@ -60,8 +60,11 @@ check_id="$(jq -r 'if (.id? | type) == "number" then .id else "" end' <<<"$creat
 # reads them (ADR 0260, 2026-11-30 amendment): a change in between is one this fingerprint
 # does not describe, so the sweep re-evaluates rather than trusting this verdict.
 # Read again after the verdict, and recorded only when both reads agree: an input that
-# changed and changed back while the assertion ran would otherwise match a record of a
-# verdict reached on the intermediate state. A read that hangs is bounded and records nothing.
+# changed after the first read and is still changed at the second may be what the assertion
+# saw, so the record would describe inputs the verdict was not reached on. A change made and
+# reverted entirely between the two reads leaves them equal and is not detected here; the
+# sweep's six-hour re-evaluation target bounds it (ADR 0260, 2026-11-30 amendment, #2325).
+# A read that hangs is bounded and records nothing.
 read_fingerprint() {
   local digest
   digest="$(env -u APP_TOKEN timeout 120 bash "$fingerprinter" "$repo" "$head_sha" "${prs[@]}" </dev/null)" || digest=""
