@@ -29,6 +29,10 @@ PERMISSIONS = {"metadata": "read", "organization_custom_properties": "read"}
 NUMERIC_ID = re.compile(r"[1-9][0-9]{0,19}")
 MAX_FRAME = 8192
 VAULT_TOKEN_TTL = 120
+DEMO_AUDIENCES = {
+    "https://nonprod.snapshot.verjson.com/v1/policy-token",
+    "https://179.236.93.67/v1/policy-token",
+}
 
 
 class Denied(ValueError):
@@ -44,7 +48,7 @@ class Route:
     def __post_init__(self):
         if (not re.fullmatch(r"refs/heads/test/1954-policy-broker-[a-z0-9-]+", self.ref)
                 or not re.fullmatch(r"[0-9a-f]{40}", self.sha)
-                or self.audience != "https://179.236.93.67/v1/policy-token"):
+                or self.audience not in DEMO_AUDIENCES):
             raise Denied("invalid protected demo route")
 
     def bind(self, claims: dict, now: int) -> tuple[str, str]:

@@ -11,16 +11,7 @@
     }
 }
 
-https://179.236.93.67 {
-    bind 0.0.0.0
-    tls {
-        issuer acme {
-            dir https://acme-v02.api.letsencrypt.org/directory
-            profile shortlived
-            disable_http_challenge
-        }
-    }
-
+(snapshot_policy_routes) {
     header {
         Cache-Control "no-store"
         -Server
@@ -39,4 +30,27 @@ https://179.236.93.67 {
     handle {
         respond 404
     }
+}
+
+https://179.236.93.67 {
+    bind 0.0.0.0
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            profile shortlived
+            disable_http_challenge
+        }
+    }
+    import snapshot_policy_routes
+}
+
+https://nonprod.snapshot.verjson.com {
+    bind 0.0.0.0
+    tls {
+        issuer acme {
+            dir https://acme-v02.api.letsencrypt.org/directory
+            disable_http_challenge
+        }
+    }
+    import snapshot_policy_routes
 }

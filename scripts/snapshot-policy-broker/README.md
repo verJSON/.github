@@ -1,8 +1,10 @@
 # Nonproduction snapshot policy broker
 
-The deployed route at `https://179.236.93.67/v1/policy-token` admits a single
-protected demo workflow revision for #1954. Caddy obtains and renews its IP
-certificate through the Let's Encrypt short-lived ACME profile. The
+The deployed route at `https://nonprod.snapshot.verjson.com/v1/policy-token`
+admits a single protected demo workflow revision for #1954. Cloudflare
+provides DNS and Caddy obtains and renews the hostname certificate through
+Let's Encrypt. The IP listener retains its separate short-lived certificate.
+The signer accepts only the audience in the installed route. The
 credential-free gateway listens on loopback. The signer accepts bounded
 requests over its systemd-activated Unix socket and verifies GitHub's OIDC
 signature and exact route before reserving one mint per run and attempt.
