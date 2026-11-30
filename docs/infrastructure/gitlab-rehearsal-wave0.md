@@ -77,6 +77,9 @@ sourcing `<work>/env.sh` (§1).
       reviewed for this window. Record the commit and verify the checkout before
       extracting or running any block.
 - [ ] The window does not overlap ADR 0256's nightly quiesce window.
+- [ ] Renovate is held on the three repositories for the whole window, and #1264 records
+      the hold. Renovate pushes and deletes branches on its own schedule; §7 fails on
+      any source change that no sync carried.
 - [ ] The instance runs GitLab 18.11 or later (ADR 0258 §2). §2.1 checks it and stops
       otherwise.
 - [ ] `required-reviewers-rehearsal` still exists. If it does not, stop: the owner names
@@ -718,16 +721,39 @@ if [ -n "$old" ] && ! git -C "$bare" merge-base --is-ancestor "$old" "$new"; the
   echo "REFUSE $r: $def on GitHub is not a fast-forward of GitLab's" >&2; fail=1
 fi
 [ "$fail" = 0 ] || exit 3
-# Branches, including deletions, in one atomic push. Then tags: never forced or pruned.
-git -C "$bare" push -q --atomic --prune "$gl_url" '+refs/incoming/heads/*:refs/heads/*'
-if [ -n "$(git -C "$bare" for-each-ref refs/incoming/tags/)" ]; then
-  git -C "$bare" push -q --atomic "$gl_url" 'refs/incoming/tags/*:refs/tags/*'
-fi
+# §2.2 proved no LFS at preflight. Re-check everything fetched since, before pushing it.
+rc=0; wave0_lfs_free "$bare" --glob='refs/incoming/*' || rc=$?
+case $rc in
+  0) ;;
+  3) echo "REFUSE $r: Git LFS in history reachable from GitHub" >&2; exit 3 ;;
+  *) echo "STOP: cannot read the fetched history of $r" >&2; exit 1 ;;
+esac
+# One atomic push: branch updates, explicit branch deletions and new tags succeed or fail
+# together, so a refused tag leaves every GitLab ref as it was. Tags are never forced or
+# pruned; the checks above already refused any that moved or disappeared.
+incoming_heads=$(git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' refs/incoming/heads/)
+gitlab_heads=$(git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' refs/gitlab/heads/)
+incoming_tags=$(git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' refs/incoming/tags/)
+specs=()
+for b in $incoming_heads; do specs+=("+refs/incoming/heads/$b:refs/heads/$b"); done
+for b in $gitlab_heads; do
+  git -C "$bare" rev-parse -q --verify "refs/incoming/heads/$b" >/dev/null || specs+=(":refs/heads/$b")
+done
+for t in $incoming_tags; do
+  git -C "$bare" rev-parse -q --verify "refs/gitlab/tags/$t" >/dev/null \
+    || specs+=("refs/incoming/tags/$t:refs/tags/$t")
+done
+git -C "$bare" push -q --atomic "$gl_url" "${specs[@]}"
+# The ref map this sync pushed, in ls-remote form. verify.sh compares both forges with it.
+git -C "$bare" for-each-ref refs/incoming/ --format='%(objectname)%09%(refname)%(if)%(*objectname)%(then)%0a%(*objectname)%09%(refname)^{}%(end)' \
+  | sed 's#\trefs/incoming/#\trefs/#' | LC_ALL=C sort -k2 > "$WORK/$r.sync.refs.new"
+mv "$WORK/$r.sync.refs.new" "$WORK/$r.sync.refs"
 echo "SYNCED $r $def=$new"
 ```
 
 If GitLab answers that it does not support atomic pushes, stop and record it. Do not drop
-`--atomic`.
+`--atomic`. A failed or refused sync keeps the previous `<repo>.sync.refs`, so verify still
+compares against what GitLab last accepted.
 
 Run it for each repository, then set and check the default branch:
 
@@ -744,17 +770,23 @@ done
 
 ## 7. Verify refs and history (read-only)
 
-Save this as `<work>/verify.sh`. It reads GitLab with the read-only key.
+Save this as `<work>/verify.sh`. It reads GitLab with the read-only key. Both forges are
+compared with the ref map the last successful sync recorded, not with each other, so a
+GitHub change that no sync carried (Renovate, another writer) fails verify instead of
+being read as lag. §8.2's probes change the source on purpose; each one is followed by a
+sync, whose map then holds the expected change.
 
 ```sh
 #!/usr/bin/env bash
 # Usage: bash <work>/verify.sh <repository>. Exit 0 only if every check passes.
 . '<work>/env.sh'
 r=$1; v="$WORK/verify-$r"; rm -rf "$v"; mkdir -p "$v"
+synced="$WORK/$r.sync.refs"
+[ -s "$synced" ] || { echo "FAIL $r: no ref map from a successful sync"; exit 1; }
 export GIT_SSH_COMMAND; GIT_SSH_COMMAND=$(ssh_with "$r.ro.key")
 declare -A url=([github]="https://github.com/$GH_ORG/$r.git" [gitlab]="$GL_SSH/$GL_GROUP/$r.git")
 for side in github gitlab; do
-  git ls-remote "${url[$side]}" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 > "$v/$side.refs"
+  git ls-remote "${url[$side]}" | awk '$2 ~ /^refs\/(heads|tags)\//' | LC_ALL=C sort -k2 > "$v/$side.refs"
   git init --bare -q "$v/$side.git"
   git -C "$v/$side.git" fetch -q --no-tags "${url[$side]}" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
   git -C "$v/$side.git" rev-list --objects --all | cut -d' ' -f1 | sort > "$v/$side.objects"
@@ -763,7 +795,8 @@ for side in github gitlab; do
     echo pass > "$v/$side.fsck"; else echo fail > "$v/$side.fsck"; fi
 done
 fail=0
-diff -u "$v/github.refs" "$v/gitlab.refs" || { echo "FAIL $r: refs differ"; fail=1; }
+diff -u "$synced" "$v/gitlab.refs" || { echo "FAIL $r: GitLab refs differ from the last sync's ref map"; fail=1; }
+diff -u "$synced" "$v/github.refs" >&2 || { echo "FAIL $r: GitHub refs moved since the last sync"; fail=1; }
 cmp -s "$v/github.objects" "$v/gitlab.objects" || { echo "FAIL $r: object sets differ"; fail=1; }
 cmp -s "$v/github.fsck" "$v/gitlab.fsck" || { echo "FAIL $r: fsck verdicts differ"; fail=1; }
 [ "$(cat "$v/github.fsck")" = pass ] || { echo "HOLD $r: fsck fails on GitHub's copy (ADR 0258 §4)"; fail=1; }
@@ -781,7 +814,7 @@ for r in $REPOS; do bash "$WORK/verify.sh" "$r"; done
 **Pass:**
 
 - no `FAIL` or `HOLD` lines;
-- the ref diff is empty, including peeled `^{}` tag lines;
+- both ref diffs against the sync's map are empty, including peeled `^{}` tag lines;
 - the object lists are byte-identical;
 - `git fsck --strict` passes on both sides.
 
