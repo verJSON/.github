@@ -19,11 +19,23 @@ PR=42
 HEAD_SHA=4f00000000000000000000000000000000000042
 AI_REVIEW_APP_ID=4528902
 CHECK_ID=777001
+FINGERPRINT=$(printf 'f%.0s' {1..64})
 
 mkdir -p "$tmp/bin" "$tmp/tree/scripts/ci-gate"
 cp "$here/merge-admission.sh" "$tmp/tree/scripts/ci-gate/merge-admission.sh"
 cp "$here/merge-admission-plan.sh" "$tmp/tree/scripts/ci-gate/merge-admission-plan.sh"
 producer="$tmp/tree/scripts/ci-gate/merge-admission.sh"
+
+# The stub fingerprint records its arguments and tokens, then prints FP_OUT and exits FP_RC.
+cat >"$tmp/tree/scripts/ci-gate/merge-admission-fingerprint.sh" <<'FINGERPRINT'
+#!/usr/bin/env bash
+printf 'fingerprint %s token=%s app=%s\n' "$*" "${GH_TOKEN:-}" "${APP_TOKEN-<unset>}" >>"$CALLS"
+# FP_OUT_AFTER, when set, answers every read after the first: the inputs changed meanwhile.
+if [ -n "${FP_OUT_AFTER:-}" ] && [ -e "$FP_READ" ]; then printf '%s' "$FP_OUT_AFTER"; exit 0; fi
+: >"$FP_READ"
+printf '%s' "$FP_OUT"
+exit "$FP_RC"
+FINGERPRINT
 
 # The stub assertion records its arguments and the token it was handed, then answers.
 cat >"$tmp/tree/scripts/assert-mergeable-head.sh" <<'ASSERT'
@@ -59,6 +71,9 @@ export PATH="$tmp/bin:$PATH" CALLS="$tmp/calls" ASSERT_APP_TOKEN="$tmp/assert-ap
 reset_env() {
   : >"$CALLS"
   unset FAIL_CREATE FAIL_COMPLETE FAIL_LIST ASSERT_REFUSE_PR
+  export FP_OUT="$FINGERPRINT" FP_RC=0 FP_READ="$tmp/fp-read"
+  unset FP_OUT_AFTER
+  rm -f "$FP_READ"
   export APP_TOKEN=app-token GH_TOKEN=read-token
   export ASSERT_STDOUT=true ASSERT_RC=0
   export CREATE_RESPONSE="{\"id\":$CHECK_ID,\"name\":\"merge-admission\",\"head_sha\":\"$HEAD_SHA\",\"status\":\"in_progress\",\"conclusion\":null,\"app\":{\"id\":$AI_REVIEW_APP_ID}}"
@@ -75,7 +90,7 @@ nth_call() { sed -n "${1}p" "$CALLS"; }
 reset_env
 run
 first="$(nth_call 1)"
-second="$(nth_call 2)"
+second="$(grep -m 1 '^assert ' "$CALLS")"
 if [ "$RC" -eq 0 ] \
   && [[ "$first" == "gh api -X POST repos/$REPO/check-runs "* ]] \
   && [[ "$first" == *" -f name=merge-admission "* ]] \
@@ -86,6 +101,21 @@ if [ "$RC" -eq 0 ] \
   pass "the producer creates an in-progress merge-admission check on the exact head with the App token before it runs the assertion"
 else
   fail "the producer creates an in-progress merge-admission check on the exact head with the App token before it runs the assertion (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+fi
+
+# --- the evaluated inputs are fingerprinted after the superseding check and before the verdict ----
+# A change after the fingerprint was read and before the assertion is a change the recorded
+# fingerprint does not describe, so the next sweep re-evaluates; read after the assertion, it
+# could describe a change no assertion saw (ADR 0260, 2026-11-30 amendment).
+reset_env
+run
+fp_line="$(grep -m 1 -n '^fingerprint ' "$CALLS" | cut -d: -f1)"
+assert_line="$(grep -m 1 -n '^assert ' "$CALLS" | cut -d: -f1)"
+if [ "$RC" -eq 0 ] && [ "${fp_line:-0}" -gt 1 ] && [ "${assert_line:-0}" -gt "${fp_line:-0}" ] \
+  && grep -qxF "fingerprint $REPO $HEAD_SHA $PR token=read-token app=<unset>" "$CALLS"; then
+  pass "the inputs are fingerprinted with the read-only token after the check is created and before the assertion"
+else
+  fail "the inputs are fingerprinted with the read-only token after the check is created and before the assertion (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
 fi
 
 # --- least privilege: the assertion reads with the read-only token only ----------------------
@@ -118,17 +148,114 @@ fi
 # ADR 0260 precondition (a): the only blocking signal is the check left in progress, so
 # the producer's own job concludes success. Each row is <assertion exit>:<its stdout>.
 # `6:true` is a Gate R refusal that printed `true` anyway: the exit status alone refuses.
+# The set is not re-read and the check is never completed.
 for row in '0:false' '0:' '0:true false' '6:' '6:true' '1:' '5:'; do
   reset_env
   ASSERT_RC="${row%%:*}"
   ASSERT_STDOUT="${row#*:}"
   run
-  if [ "$RC" -eq 0 ] && ! grep -q -- '-X PATCH' "$CALLS" && [ "$(wc -l <"$CALLS")" -eq 2 ]; then
+  if [ "$RC" -eq 0 ] && ! grep -q -- 'status=completed' "$CALLS" && ! grep -q 'pulls?state=open' "$CALLS" \
+    && [ "$(grep -c '^assert ' "$CALLS")" -eq 1 ]; then
     pass "an assertion exiting $ASSERT_RC printing '$ASSERT_STDOUT' leaves the check in progress and the producer succeeds"
   else
     fail "an assertion exiting $ASSERT_RC printing '$ASSERT_STDOUT' leaves the check in progress and the producer succeeds (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
   fi
 done
+
+# --- the verdict is recorded on the check with the fingerprint it answered for -------------------
+# The sweep skips a head only when the current bound-App check carries a record of the same
+# inputs (ADR 0260, 2026-11-30 amendment). Admission records it on the completion itself.
+record() { # verdict
+  printf '<!-- merge-admission-evaluation:v1 fingerprint:%s verdict:%s -->' "$FINGERPRINT" "$1"
+}
+reset_env
+run
+completion="$(grep -- "-X PATCH repos/$REPO/check-runs/$CHECK_ID " "$CALLS")"
+if [ "$RC" -eq 0 ] && [ "$(grep -c -- '-X PATCH' "$CALLS")" -eq 1 ] \
+  && [[ "$completion" == *" -f status=completed -f conclusion=success "* ]] \
+  && [[ "$completion" == *" -f output[title]=merge-admission "* ]] \
+  && [[ "$completion" == *" -f output[summary]="*"$(record admitted)"* ]]; then
+  pass "an admission records its fingerprint on the completed check"
+else
+  fail "an admission records its fingerprint on the completed check (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+fi
+
+# A gate refusal (Gates A/W 3, B 4, C 5, R 6) is an answer for these inputs: recorded on the
+# check, which stays in progress, so the sweep need not ask again until an input changes.
+for refusal in 3 4 5 6; do
+  reset_env
+  ASSERT_RC="$refusal" ASSERT_STDOUT=''
+  run
+  recorded="$(grep -- "-X PATCH repos/$REPO/check-runs/$CHECK_ID " "$CALLS")"
+  if [ "$RC" -eq 0 ] && [ "$(grep -c -- '-X PATCH' "$CALLS")" -eq 1 ] && [[ "$recorded" != *"status="* ]] \
+    && [[ "$recorded" != *"conclusion="* ]] && [[ "$recorded" == *" token=app-token" ]] \
+    && [[ "$recorded" == *" -f output[summary]="*"$(record refused)"* ]]; then
+    pass "a refusal with exit $refusal records its fingerprint on the check and leaves it in progress"
+  else
+    fail "a refusal with exit $refusal records its fingerprint on the check and leaves it in progress (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+  fi
+done
+
+# Anything else answered nothing about the inputs: an API fault (1), a usage error (2), or a
+# verdict other than exactly `true`. It records nothing, so the next sweep evaluates again.
+for row in '1:' '2:' '0:false' '0:true false' '7:'; do
+  reset_env
+  ASSERT_RC="${row%%:*}"
+  ASSERT_STDOUT="${row#*:}"
+  run
+  if [ "$RC" -eq 0 ] && ! grep -q -- '-X PATCH' "$CALLS"; then
+    pass "an unanswered evaluation ($row) records nothing"
+  else
+    fail "an unanswered evaluation ($row) records nothing (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+  fi
+done
+
+# Without a fingerprint there is nothing to record: the admission completes as before, a
+# refusal leaves the check untouched, and the sweep evaluates the head again.
+for fp in 'rc:1' 'out:not-a-digest'; do
+  for refusal in 0 6; do
+    reset_env
+    case "$fp" in rc:*) FP_RC="${fp#rc:}" FP_OUT='' ;; out:*) FP_OUT="${fp#out:}" ;; esac
+    [ "$refusal" -eq 0 ] || { ASSERT_RC="$refusal" ASSERT_STDOUT=''; }
+    run
+    if [ "$RC" -eq 0 ] && ! grep -q -- 'output\[' "$CALLS" \
+      && { [ "$refusal" -ne 0 ] || grep -q -- '-f status=completed -f conclusion=success' "$CALLS"; }; then
+      pass "a fingerprint that is unavailable ($fp) records nothing for exit $refusal"
+    else
+      fail "a fingerprint that is unavailable ($fp) records nothing for exit $refusal (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+    fi
+  done
+done
+
+# The inputs are read again after the verdict: one that changed and changed back would
+# otherwise match a record of a verdict reached on the intermediate state.
+for refusal in 0 6; do
+  reset_env
+  export FP_OUT_AFTER
+  FP_OUT_AFTER=$(printf 'e%.0s' {1..64})
+  [ "$refusal" -eq 0 ] || { ASSERT_RC="$refusal" ASSERT_STDOUT=''; }
+  run
+  last_fp="$(grep -n '^fingerprint ' "$CALLS" | tail -n 1 | cut -d: -f1)"
+  last_assert="$(grep -n '^assert ' "$CALLS" | tail -n 1 | cut -d: -f1)"
+  if [ "$RC" -eq 0 ] && [ "$(grep -c '^fingerprint ' "$CALLS")" -eq 2 ] && [ "${last_fp:-0}" -gt "${last_assert:-0}" ] \
+    && ! grep -q -- 'output\[' "$CALLS" \
+    && { [ "$refusal" -ne 0 ] || grep -q -- '-f status=completed -f conclusion=success' "$CALLS"; }; then
+    pass "inputs that changed during the evaluation (exit $refusal) record nothing"
+  else
+    fail "inputs that changed during the evaluation (exit $refusal) record nothing (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+  fi
+done
+
+# A record that cannot be written changes nothing else: the check stays as it was.
+reset_env
+ASSERT_RC=6 ASSERT_STDOUT=''
+export FAIL_COMPLETE=1
+run
+if [ "$RC" -eq 0 ] && grep -qF "::warning::merge-admission for $REPO#$PR head $HEAD_SHA was refused, but its record could not be written to check run $CHECK_ID" <<<"$OUT"; then
+  pass "a refusal record that cannot be written is named and the producer succeeds"
+else
+  fail "a refusal record that cannot be written is named and the producer succeeds (rc=$RC, calls: $(cat "$CALLS"), output: $OUT)"
+fi
 
 # --- every pull request at the head answers -------------------------------------------------
 # The check belongs to the head, so its success stands for every open pull request there. One
@@ -264,13 +391,15 @@ unset DETAILS_URL
 # makes the asserted --admin path refuse every merge (ARB-2031-2026-11-12 C10 (i)(a)).
 bound_id() { sed -n 's/^readonly MERGE_ADMISSION_APP_ID=\([0-9][0-9]*\)$/\1/p' "$1"; }
 producer_app="$(bound_id "$here/merge-admission.sh")"
+fingerprint_app="$(bound_id "$here/merge-admission-fingerprint.sh")"
 assertion_app="$(bound_id "$here/../assert-mergeable-head.sh")"
 policy_app="$(jq -r '.merge_admission_binding.integration_id | numbers | tostring' \
   "$here/../../config/org-ruleset-conformance-policy.json")"
-if [ -n "$policy_app" ] && [ "$producer_app" = "$policy_app" ] && [ "$assertion_app" = "$policy_app" ]; then
-  pass "the producer, the assertion, and the conformance policy bind the same AI review App id"
+if [ -n "$policy_app" ] && [ "$producer_app" = "$policy_app" ] && [ "$assertion_app" = "$policy_app" ] \
+  && [ "$fingerprint_app" = "$policy_app" ]; then
+  pass "the producer, the fingerprint, the assertion, and the conformance policy bind the same AI review App id"
 else
-  fail "the producer, the assertion, and the conformance policy bind the same AI review App id (producer: '$producer_app', assertion: '$assertion_app', policy: '$policy_app')"
+  fail "the producer, the fingerprint, the assertion, and the conformance policy bind the same AI review App id (producer: '$producer_app', fingerprint: '$fingerprint_app', assertion: '$assertion_app', policy: '$policy_app')"
 fi
 # The equality above holds if all three drift together; this test's fixtures pin the App.
 if [ "$policy_app" = "$AI_REVIEW_APP_ID" ]; then
