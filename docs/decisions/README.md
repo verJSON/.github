@@ -12,6 +12,8 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0344](0344-verjson-cli-440-rotate-seal-delta-arb/README.md) | 2026-12-01 | Archive the verjson-cli#440 rotate-seal delta board |
+| [0343](0343-verjson-cli-440-rotate-seal-delivery-arb/README.md) | 2026-12-01 | Archive the verjson-cli#440 rotate-seal delivery board |
 | [0342](0342-dotgithub-2324-delta-arb/README.md) | 2026-12-01 | Archive the wave 0 mandatory corrections delta board |
 | [0341](0341-dotgithub-2324-delivery-arb/README.md) | 2026-11-30 | Archive the wave 0 mandatory corrections delivery board |
 | [0340](0340-dotgithub-2326-delta-arb/README.md) | 2026-11-30 | Archive the merge-admission sweep skip delta board |

@@ -11,7 +11,10 @@ from __future__ import annotations
 
 import json
 import pathlib
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -136,6 +139,21 @@ def interpolate(template: str, context: dict) -> str:
         return "" if value is None else str(value)
 
     return re.sub(r"\$\{\{\s*(.+?)\s*\}\}", render, template)
+
+
+def fingerprint_contract_files() -> set[str]:
+    """The repository paths merge-admission-fingerprint.sh digests as the evaluation contract."""
+    script = (ROOT / "scripts" / "ci-gate" / "merge-admission-fingerprint.sh").read_text(encoding="utf-8")
+    block = re.search(r"^contract_files=\(\n(.*?)^\)", script, re.M | re.S)
+    if block is None:
+        raise AssertionError("merge-admission-fingerprint.sh declares no contract_files")
+    base = ROOT / "scripts" / "ci-gate"
+    paths = set()
+    for entry in re.findall(r'"\$here/([^"]+)"', block[1]):
+        paths.add((base / entry).resolve().relative_to(ROOT).as_posix())
+    if not paths:
+        raise AssertionError("merge-admission-fingerprint.sh contract_files is empty")
+    return paths
 
 
 def workflow(name: str) -> dict:
@@ -287,14 +305,23 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(
             set(checkout["sparse-checkout"].split()),
             {
+                ".github/workflows/merge-admission.yml",
                 "scripts/assert-mergeable-head.sh",
                 "scripts/ci-gate/arb-consensus-citation.sh",
                 "scripts/ci-gate/independent-review-receipt.sh",
                 "scripts/ci-gate/merge-admission.sh",
+                "scripts/ci-gate/merge-admission-fingerprint.sh",
                 "scripts/ci-gate/merge-admission-plan.sh",
             },
         )
         self.assertIs(checkout["persist-credentials"], False)
+
+    def test_the_evaluation_checkout_carries_every_file_the_fingerprint_digests(self):
+        # The fingerprint refuses to digest a contract it cannot read whole, so a file left
+        # out of this checkout would leave every evaluation unrecorded (ADR 0260,
+        # 2026-11-30 amendment). Read from the fingerprint itself so the two cannot drift.
+        checkout = self.step("evaluate", "Check out the canonical merge assertion")["with"]
+        self.assertLessEqual(fingerprint_contract_files(), set(checkout["sparse-checkout"].split()))
 
     def test_the_check_is_posted_with_the_ai_review_app_and_the_assertion_reads_with_the_job_token(self):
         mint = self.step("evaluate", "Mint the AI review App token for the merge-admission check")
@@ -336,6 +363,105 @@ class ProducerTests(unittest.TestCase):
             "github.event.workflow_run.event) && github.event.workflow_run.head_sha || '' }}",
         )
         self.assertIn('merge-admission-plan.sh "$REPOSITORY" "$EVENT_HEAD"', plan["run"])
+
+    def run_plan_step(self, *, event: str, switch: str, filter_body: str) -> tuple[dict, str]:
+        """Runs the plan step's script against stub planner and filter scripts.
+
+        The runner sets GITHUB_EVENT_NAME to EVENT and the step's env passes the repository
+        variable through as SWITCH; `${{ vars.X }}` of an unset variable is the empty string.
+        The planner prints two heads; the filter stub runs FILTER_BODY. Returns the step's
+        outputs and every invocation the stubs recorded.
+        """
+        step = self.step("plan", "Plan the heads this run evaluates")
+        full = '[{"head_sha":"' + "a" * 40 + '","prs":[7]},{"head_sha":"' + "b" * 40 + '","prs":[8]}]'
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            gate = root / ".gate-trust" / "scripts" / "ci-gate"
+            gate.mkdir(parents=True)
+            calls = root / "calls"
+            (gate / "merge-admission-plan.sh").write_text(
+                f"printf 'plan %s\\n' \"$*\" >>{calls}\nprintf '%s\\n' '{full}'\n", encoding="utf-8"
+            )
+            (gate / "merge-admission-sweep-filter.sh").write_text(
+                f"printf 'filter %s\\n' \"$*\" >>{calls}\n{filter_body}\n", encoding="utf-8"
+            )
+            output = root / "output"
+            output.touch()
+            env = {
+                "PATH": os.environ["PATH"],
+                "GH_TOKEN": "read-token",
+                "REPOSITORY": "Verjson/example",
+                "EVENT_HEAD": "",
+                "GITHUB_EVENT_NAME": event,
+                "MERGE_ADMISSION_SWEEP_SKIP": switch,
+                "GITHUB_OUTPUT": str(output),
+            }
+            result = subprocess.run(["bash", "-c", step["run"]], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+            recorded = calls.read_text(encoding="utf-8") if calls.exists() else ""
+        return outputs, recorded
+
+    def test_the_skip_switch_reaches_the_step_unevaluated(self):
+        # Actions expression equality ignores case, so the switch is compared in shell, where
+        # only the exact string `true` enables it (ADR 0260, 2026-11-30 amendment, Q3-B).
+        plan = self.step("plan", "Plan the heads this run evaluates")
+        self.assertEqual(plan["env"].get("MERGE_ADMISSION_SWEEP_SKIP"), "${{ vars.MERGE_ADMISSION_SWEEP_SKIP }}")
+
+    def test_only_a_scheduled_sweep_with_the_switch_on_skips_unchanged_heads(self):
+        # The event-driven path and a manual dispatch evaluate exactly what they plan; only the
+        # schedule, whose inputs nobody else watches, may skip a head that still answers
+        # (ADR 0260, 2026-11-30 amendment).
+        for event in ("workflow_run", "workflow_dispatch"):
+            with self.subTest(event=event):
+                outputs, recorded = self.run_plan_step(event=event, switch="true", filter_body="echo '[]'")
+                self.assertNotIn("filter", recorded)
+                self.assertEqual(outputs["count"], "2")
+
+    def test_a_switch_other_than_exactly_true_keeps_the_full_sweep(self):
+        # Skipping is off by default: an unset variable, and every spelling but `true`, leave
+        # today's full fan-out.
+        for switch in ("", "false", "True", "TRUE", "1", "yes", " true", "true "):
+            with self.subTest(switch=switch):
+                outputs, recorded = self.run_plan_step(event="schedule", switch=switch, filter_body="echo '[]'")
+                self.assertNotIn("filter", recorded)
+                self.assertEqual(outputs["count"], "2")
+
+    def test_a_scheduled_sweep_evaluates_only_the_heads_the_filter_keeps(self):
+        kept = '[{"head_sha":"' + "b" * 40 + '","prs":[8]}]'
+        outputs, recorded = self.run_plan_step(
+            event="schedule", switch="true", filter_body=f"cat >/dev/null; echo '{kept}'"
+        )
+        self.assertIn("filter Verjson/example", recorded)
+        self.assertEqual((outputs["plan"], outputs["count"]), (kept, "1"))
+
+    def test_a_filter_that_fails_or_prints_no_array_leaves_the_whole_plan(self):
+        # The filter may only shrink the plan; when it cannot answer, every head is evaluated,
+        # exactly as before the amendment.
+        # A filter that printed an array and then failed answered for no head.
+        for body in (
+            "cat >/dev/null; exit 1",
+            "cat >/dev/null; echo 'not json'",
+            "cat >/dev/null; echo '{}'",
+            "cat >/dev/null; echo '[]'; exit 1",
+            # jq 1.6 accepts empty input under -e, so silence must not read as an empty plan.
+            "cat >/dev/null; exit 0",
+        ):
+            with self.subTest(body=body):
+                outputs, _ = self.run_plan_step(event="schedule", switch="true", filter_body=body)
+                self.assertEqual(outputs["count"], "2")
+
+    def test_the_planner_can_read_every_input_the_filter_fingerprints(self):
+        job = self.doc["jobs"]["plan"]
+        checkout = self.step("plan", "Check out the canonical merge-admission planner")["with"]
+        self.assertLessEqual(
+            fingerprint_contract_files() | {"scripts/ci-gate/merge-admission-sweep-filter.sh"},
+            set(checkout["sparse-checkout"].split()),
+        )
+        self.assertEqual(
+            job["permissions"],
+            {"actions": "read", "checks": "read", "contents": "read", "pull-requests": "read", "statuses": "read"},
+        )
 
     def test_the_key_is_admitted_only_through_the_main_only_environment_policy(self):
         policy = self.doc["jobs"]["app-key-policy"]

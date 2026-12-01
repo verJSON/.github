@@ -757,3 +757,256 @@ under [#2223](https://github.com/verJSON/.github/issues/2223). Bypass-list retir
 remains [#1964](https://github.com/verJSON/.github/issues/1964) (C11). Decision 7's
 non-bypass `lightningleap` merge-button canary stays credential-blocked as recorded
 on #2031; it is not reopened as a #1945 close gate.
+
+## Amendment 2026-11-30: the scheduled sweep skips a head its evaluation still answers for
+
+- **Status:** Accepted, 2026-11-30, by a validated ARB consensus, to which the owner has
+  delegated ratification ([verjson-docs#52 comment 7289951251](https://github.com/verJSON/verjson-docs/issues/52#issuecomment-7289951251):
+  "A validated ARB consensus counts as my ratification"). The board's
+  [decision record](https://github.com/verJSON/.github/pull/2326#issuecomment-7295325574) (slate digest
+  `267c58a3782652192502a00bfd1fa0523eeb33a7ceaf831eee80b6fa81e146bc`; `validate_ledger.py`
+  reported `board_consensus: true` and `run_state_verified: true`) approved this amendment as
+  corrected by its items Q1-B, Q2-B and Q3-B, not the text first proposed at `902505a3`.
+  **Limitation:** the counted board was a single verified member, the `claude` CLI serving
+  `claude-opus-5-5`, so the approval does not show that independent models agreed; the
+  unverified advisory members' votes in the record are the only cross-model signal. The
+  change ships with skipping off (Decision 5); turning it on anywhere waits for the
+  activation gates below.
+- **Issue:** [#2323](https://github.com/verJSON/.github/issues/2323) (the sweep is the
+  largest single GitHub Actions cost).
+- **Boards:** the direction came from the ARB run of 2026-11-30, "GitLab estate migration,
+  wave 0 (ADR 0258)", slate digest
+  `911c101f02d112fb0d32cba6e2b3a782bc60d3669fbadd4800314f11574130d0`, item Q4-A, APPROVED
+  (unanimous, advisory). The change itself was reviewed by the ARB run of 2026-11-30 on
+  [#2326](https://github.com/verJSON/.github/pull/2326#issuecomment-7295325574), APPROVED (revision 2, round 2 of 3), which is the consensus cited in the
+  status above.
+
+### Context
+
+The sweep (Decision 5, "a periodic sweep of open enrolled pull requests at most 15 minutes
+apart") starts one evaluate job per distinct non-draft head, plus the plan job and the
+environment admission's two jobs, every 15 minutes (Consequences, the ephemeral-lane
+bullet). Between 2026-11-27 and 2026-11-30, `verjson-ci` ran 268 scheduled producer runs
+of 14-15 jobs and `verjson-git-runners` 287 of 5 jobs (#2323, org billing usage API).
+Hosted jobs bill per job, rounded up to the minute, so `verjson-ci` alone spends about
+1,440 billable minutes a day, about $8.6. Almost every one of those evaluations answers
+again for inputs that have not changed: on 2026-11-30 every open head in `verjson-ci` was
+a refusal left in progress, re-refused every 15 minutes.
+
+The rollout gates above listed one cheaper sweep as a rate-limit option:
+
+> skipping, in the sweep, a head whose newest bound-App `merge-admission` check postdates
+> the head's last event.
+
+That rule is **rejected and replaced** here. The inputs only the sweep sees emit no event:
+a check from an App other than GitHub Actions, a reviewer's permission change, a ruleset
+edit. A check that postdates the last event says nothing about them, so the rule would
+lengthen their detection bound from the next sweep to the next unrelated event, without
+bound. The replacement compares the inputs themselves.
+
+### Decision
+
+1. **Every evaluation records what it answered for.** After `merge-admission.sh` creates
+   the superseding in-progress check (Decision 4, unchanged as the first action) and before
+   the assertion runs, `scripts/ci-gate/merge-admission-fingerprint.sh` digests every input
+   the assertion and its verifiers read for the head: each pull request at the head (state,
+   draft, head SHA, ref and repository, base ref, author) and its single-page file list,
+   its reviews, the live permission of every reviewing user, every check run on the head
+   except the producer's own output (exactly the checks the assertion sets aside: the bound
+   App's `merge-admission` checks still in progress, completed as success, or stale; a
+   completed one with any other conclusion, or another App's same-named check, stays an
+   input, and a test reads both exclusions from the code and fails if they diverge), every
+   commit status, every workflow run, the base ref's rules, the `updated_at` of each workflows ruleset, and the
+   evaluation code itself (the assertion, both verifiers, the producer scripts, and the
+   producer workflow). Fields the assertion never reads and that move on every base push
+   (embedded pull-request base SHAs, repository records) are left out. Any failed,
+   truncated, or malformed read yields no digest. The evaluation records the digest and its
+   verdict in the check's output as
+   `<!-- merge-admission-evaluation:v1 fingerprint:<sha256> verdict:admitted|refused -->`:
+   on the success completion, or, for a gate refusal (assertion exit 3, 4, 5, or 6), on the
+   check it leaves in progress. A fault (exit 1 or 2), a verdict other than exactly `true`,
+   a changed pull-request set, or a missing digest records nothing. The digest is read
+   before the assertion and again after the verdict (each read bounded at 120 seconds), and
+   recorded only when both reads agree: a change still in place at the second read leaves no
+   record, so the next sweep evaluates again. A change made and reverted entirely between
+   the two reads (within one evaluation, seconds to minutes) can still leave a record of a
+   verdict reached on the intermediate state; that residual is bounded only by the six-hour
+   re-evaluation target below, which a running sweep enforces. Having the assertion emit a digest of the exact responses it read would
+   close it, and is tracked with the follow-up in
+   [#2325](https://github.com/verJSON/.github/issues/2325). A drift
+   test fails when the assertion or a verifier gains a `gh` call that is not a recognized
+   read the digest accounts for (a GraphQL query, a path held in a variable, a new
+   endpoint) or reads a pull-request field the digest does not record.
+2. **The scheduled sweep skips a head only when its evaluation still answers.** On a
+   `schedule` run only, and only where skipping is turned on (Decision 5), the plan job
+   passes its plan through
+   `scripts/ci-gate/merge-admission-sweep-filter.sh`, which drops a head only when all of
+   these hold, and otherwise leaves it to be evaluated exactly as before:
+   - **(a)** its inputs, read now, digest to the fingerprint recorded on its check;
+   - **(b)** that check is current: the newest `merge-admission` check run on the head from
+     any producer is the bound App's, for this head, carrying exactly one well-formed `v1`
+     record, in the state the record claims (admitted: completed success; refused: in
+     progress). A newer evaluation, one still running, a stale, cancelled, or failed
+     conclusion, or another producer's same-named check supersedes the record. The check is
+     read from the `filter=latest` listing of that name, requested explicitly, and only from
+     a complete one: a listing that collected fewer checks than its `total_count`, or whose
+     page walk failed, is unreadable, because the check left out could be the newest;
+   - **(c)** the re-evaluation target is not reached before the next sweep. No input of the assertion depends on the
+     clock, so the sweep owns the one time-based condition: an evaluation answers for at most
+     six hours from its check's start, and the next sweep is counted as late as 45 minutes
+     away (three missed schedules, the outage heartbeat). A record within 45 minutes of its
+     ceiling, or without a readable start, is evaluated now. The ceiling also bounds
+     GitHub's 14-day stale conclusion and the inputs the digest does not observe (Detection
+     bounds below). It is a re-evaluation target, not an expiry.
+
+   Missing, superseded, cancelled, expired, or unreadable state takes the existing
+   evaluation path. The filter only removes planned entries; a malformed plan, an
+   unreadable clock, a failure, or a 180-second timeout makes the plan job evaluate every
+   planned head.
+3. **What does not change.** The required context `merge-admission`, its App binding, its
+   fail-closed states (in progress on any refusal or error), Decision 4's ordering, every
+   event-driven `workflow_run` evaluation and its per-head concurrency, the manual
+   `workflow_dispatch` sweep (an operator's forced re-evaluation, part of the ruleset-edit
+   procedure), and the trigger list. Every scheduled sweep still reads every input only the
+   sweep sees for every planned head, in one job, so their detection bound stays the next
+   sweep (targeted 15 minutes).
+4. **Outage heartbeat (C10 (ii)).** A successful producer run whose plan job prints
+   `merge-admission sweep verified every planned head unchanged since its evaluation` now
+   counts as the heartbeat; the filter prints it only when it dropped every head of a
+   non-empty plan, and it is the only notice the filter prints (each skipped head is a plain
+   log line, because GitHub keeps ten notice annotations per step). The monitor reads the
+   plan job's annotations only for a run whose evaluate job never started.
+5. **Skipping is off by default and turned on per repository.** The plan job skips only when
+   the event is `schedule` and the repository variable `MERGE_ADMISSION_SWEEP_SKIP` is
+   exactly the string `true`. The workflow passes `${{ vars.MERGE_ADMISSION_SWEEP_SKIP }}`
+   through `env` unevaluated and compares it in shell, because Actions expression equality
+   ignores case; an unset or empty variable, `false`, `True`, `TRUE`, `1`, `yes`, or a value
+   with surrounding spaces keeps today's full fan-out, and event-driven and manual runs
+   never skip whatever its value. It is turned on at repository level only, starting with
+   this repository, and only once the activation gates below are met there. No
+   organization-level value is set before the canaries are recorded on #2323: an
+   organization value would turn skipping on in every enrolled repository at once and
+   defeat the staged rollout.
+
+### Detection bounds
+
+While skipping is on, each input of the evaluation is bounded as follows. "Next successful
+sweep" is the 15-minute schedule target; the outage heartbeat alerts after 45 minutes
+without one.
+
+| Input | How the sweep sees it | Bound on detecting a change |
+| --- | --- | --- |
+| Each pull request at the head (state, draft, head SHA, ref and repository, base ref, author) and the set of them | fingerprinted | next successful sweep; most changes also start an event-driven evaluation |
+| Each pull request's single-page file list | fingerprinted | next successful sweep |
+| Reviews, including receipt bodies | fingerprinted | next successful sweep; a review also starts an evaluation |
+| Live permission of each reviewing user | fingerprinted | next successful sweep |
+| Check runs on the head, except the producer's own output (Decision 1), with each run's annotation count | fingerprinted | next successful sweep |
+| Commit statuses | fingerprinted | next successful sweep |
+| Workflow runs on the head (a run's job list moves with its record) | fingerprinted | next successful sweep |
+| The base ref's rules | fingerprinted | next successful sweep |
+| Each workflows ruleset's `updated_at` | fingerprinted | next successful sweep, provided GitHub moves `updated_at` on the edit (a canary) |
+| The evaluation code (assertion, verifiers, producer scripts, producer workflow) | digested as the contract | the first successful sweep at a new executing SHA |
+| Contents and trees read at a 40-hex ref or the exact head | immutable | not applicable |
+| Whether a cited ARB archive at an immutable SHA is still available (`arb-consensus-citation.sh`) | not observed | the six-hour re-evaluation target |
+| Tool drift on the runner image (`gh`, `jq`, `bash`) | not observed | the six-hour re-evaluation target |
+| A change made and reverted between an evaluation's two fingerprint reads | not detected: both reads agree | the wrong verdict may never be detected, but it is recomputed at the six-hour re-evaluation target while the sweep runs |
+| A recorded refusal that a re-read would reverse with no input changed, or an App-key or environment outage while every head is unchanged | not an input change | the next evaluation attempt (an event, a changed input, or the end of eligibility) or the next outage-monitor run; a refusal stays in progress and blocks, so there is no admission exposure |
+
+A record stops being eligible for a skip 5 h 15 min after its check started, which leaves 45
+minutes (three missed schedules) before the six-hour re-evaluation target.
+
+The six-hour ceiling is a **re-evaluation target that only a running sweep enforces, not an
+expiry**. A completed SUCCESS check stays success until a newer check supersedes it: while no
+sweep runs (the schedule is disabled, Actions is down, or the account hits a billing limit),
+a skipped head's SUCCESS stands past six hours exactly as an evaluated head's does today. The
+C1 gap of precondition (b) is unchanged.
+
+### Consequences
+
+- **Cost.** With N open heads whose inputs are unchanged, a scheduled sweep runs one plan
+  job instead of N + 3 jobs. Heads evaluated together reach the re-evaluation point (5 h 15 min)
+  together, about 4.5 times a day, so a day costs about 96 + 4.5 x (N + 3) jobs instead of
+  96 x (N + 3); for `verjson-ci` (N = 12) that is about 164 jobs instead of 1,440, about 89%
+  fewer, before event-driven evaluations, which are unchanged. This is an estimate from job
+  counts; no saving is claimed until the 7-day billing comparison in the activation gates. The plan job now reads about
+  ten requests per head that carries a usable record; on a hosted runner that is expected to
+  stay inside the first billed minute for a dozen heads, which the canary measures.
+  `verjson-git-runners` and this repository are public, so their standard-runner minutes
+  are not billed savings (ADR 0161).
+- **API budget.** A sweep reads one merge-admission listing per planned head and the
+  fingerprint (about ten requests) only for a head with a usable record, instead of a full
+  assertion (10-20 requests) per head. Each evaluation reads the fingerprint twice in
+  addition, about twenty requests.
+- **Liveness, not safety, for refusals.** A recorded refusal stays in progress, which blocks,
+  so skipping it never admits anything. A refusal that a re-read would reverse without any
+  input changing now waits for an event, a changed input, or the ceiling (up to about
+  5 h 15 min) instead of the next sweep. These read failures surface as gate refusals today
+  rather than faults: a malformed rules response (exit 3) and a failed re-fetch of the receipt review in `independent-review-receipt.sh`
+  or of the cited review in `arb-consensus-citation.sh` (Gate R, exit 6). Classifying them
+  as faults (exit 1), which record nothing, is tracked in
+  [#2325](https://github.com/verJSON/.github/issues/2325). A failed Gate W ruleset read is
+  already a fault: it exits 1 through `permission_fault` in `assert-mergeable-head.sh` and
+  records nothing.
+- **Outage detection.** While every head is unchanged, an App-key or environment outage
+  surfaces at the next attempted evaluation (an event, a changed input, or the ceiling)
+  rather than within 45 minutes. It cannot lengthen the stale-SUCCESS window of
+  precondition (b): a skipped head's inputs were shown unchanged with the job token, and a
+  changed head is planned and its failed evaluation alerts as before.
+- **Adoption.** Consumers adopt by regenerating their caller at a contract SHA that
+  contains this change (`scripts/gen-merge-admission-caller.sh`); the caller's grants
+  already cover the plan job's new read scopes, and nothing else in it changes. This
+  repository's own caller calls the local workflow and adopts on merge.
+- **Rollback.** Set the repository's `MERGE_ADMISSION_SWEEP_SKIP` to `false` (or delete
+  it); the next scheduled sweep evaluates every head, and evaluations keep recording, which
+  nothing then reads. Because the called workflow reads the caller repository's variable,
+  this works for a consumer pinned to any contract SHA that contains the switch, without
+  regenerating its caller. A consumer pinned to a contract SHA that contains the filter but
+  not the switch has no switch: it rolls back by regenerating its caller at a later contract
+  SHA (`scripts/gen-merge-admission-caller.sh`), and no consumer should be pinned there,
+  because the filter and the switch land in the same change. Reverting the filter block in
+  this repository rolls back only consumers that re-pin.
+
+### Rejected alternatives
+
+- **The event-timestamp skip** quoted above, for the reason given there.
+- **An hourly or slower cadence.** It lengthens the bound for every sweep-only input; any
+  longer bound needs its own board review and owner ratification of per-input bounds and
+  canaries.
+- **Running the sweep on GitLab or self-hosted runners** (ADR 0258, ADR 0161). Rejected
+  until verjson-git-runners#208 and ADR 0161's gates pass.
+
+### Activation gates
+
+Skipping ships off (Decision 5). It is turned on in stages, each recorded on #2323:
+
+1. **Before the canary repository turns it on** (this repository first): show that a filter
+   timing out late still lets the plan job emit the full plan inside its 5-minute limit (the
+   filter is bounded at 180 seconds, so the planner and the remaining steps must fit in the
+   rest), and that a failed plan job raises an alert.
+2. **Canaries in that repository, recorded before any other repository turns it on:** a lost
+   or cancelled evaluation (a newer check without a record) is evaluated; a non-Actions
+   check, a permission change, and a ruleset edit on an otherwise unchanged head are each
+   evaluated by the next sweep; a record reaching its ceiling is evaluated; a scheduler
+   delay; an App-key outage followed by an input change, which must alert; and no head is
+   admitted on a stale or missing check. Record with them the plan job's p95 duration and
+   the filter's timeouts per number of planned heads.
+3. **Further repositories** turn it on one at a time at repository level. No
+   organization-level value is set until the canaries are recorded.
+4. **Before any saving is claimed:** billed Actions spend attributable to the sweep, from
+   the org billing usage report, over 7 days before and after, absolute and normalized per
+   sweep run and per open enrolled head, accounting for the per-job one-minute minimum,
+   reported separately for private and public repositories.
+
+[#2325](https://github.com/verJSON/.github/issues/2325) stays open for the residuals above
+(the drift guard's coverage, the change-and-revert window, and the read failures that are
+classified as refusals).
+
+### Verification
+
+`bash scripts/ci-gate/merge-admission-fingerprint.test.sh`,
+`bash scripts/ci-gate/merge-admission-sweep-filter.test.sh`,
+`bash scripts/ci-gate/merge-admission.test.sh`,
+`python3 scripts/ci-gate/merge-admission-workflow.test.py`, and
+`python3 scripts/ci-gate/merge-admission-outage.test.py`, all in the `merge-gate` group.
+The fingerprint was read twice, a minute apart, for six live open heads in `verjson-ci`
+and this repository, and was identical each time.

@@ -25,6 +25,9 @@ UNEVALUATED = (
     "merge-admission for Verjson/.github#7 head abc "
     "was not evaluated: no AI review App token is available"
 )
+# The sweep filter's marker (ADR 0260, 2026-11-30 amendment): every planned head was read
+# and shown unchanged, so the run evaluated none.
+VERIFIED_UNCHANGED = "merge-admission sweep verified every planned head unchanged since its evaluation"
 NOT_ADMITTED = (
     "merge-admission for Verjson/.github#7 head abc stays in progress: #7 was not admitted"
 )
@@ -213,6 +216,38 @@ class ClassifyTests(unittest.TestCase):
             ["heartbeat gap unbounded open_non_draft_heads=1 last_success=none"],
         )
 
+    def test_a_sweep_that_verified_every_head_unchanged_is_the_heartbeat(self):
+        # A scheduled sweep that skipped every head read each one and found its last
+        # evaluation still answering, so the producer is live although no evaluate job ran.
+        verified = success(
+            jobs=[
+                one_job("admit / plan", annotations=[VERIFIED_UNCHANGED]),
+                one_job("admit / evaluate", conclusion="skipped", started=False),
+            ]
+        )
+        self.assertEqual(classify(snap([verified])), [])
+
+    def test_the_verified_unchanged_marker_counts_only_on_a_successful_plan_job(self):
+        # The marker is the filter's, printed in the plan job; on any other job, or with
+        # the plan job not succeeding, it is no evidence of a live sweep.
+        for jobs in (
+            [one_job("admit / app-key-policy / validate-ai-review-key", annotations=[VERIFIED_UNCHANGED])],
+            [one_job("admit / plan", conclusion="failure", annotations=[VERIFIED_UNCHANGED])],
+            [one_job("admit / plan", annotations=["merge-admission sweep skipped head abc: its inputs are unchanged"])],
+        ):
+            with self.subTest(jobs=jobs):
+                self.assertEqual(
+                    classify(snap([success(jobs=jobs)])),
+                    ["heartbeat gap unbounded open_non_draft_heads=1 last_success=none"],
+                )
+
+    def test_the_monitor_reads_the_marker_the_sweep_filter_prints(self):
+        # The two sides of the heartbeat contract live in different files; a reworded
+        # marker on either side would alert on every fully skipped sweep.
+        sweep_filter = (ROOT / "scripts" / "ci-gate" / "merge-admission-sweep-filter.sh").read_text(encoding="utf-8")
+        self.assertEqual(MONITOR.VERIFIED_UNCHANGED, VERIFIED_UNCHANGED)
+        self.assertIn(f"echo '::notice::{MONITOR.VERIFIED_UNCHANGED}' >&2", sweep_filter)
+
     def test_no_open_non_draft_head_suppresses_the_heartbeat(self):
         self.assertEqual(classify(snap([], heads=0)), [])
         self.assertEqual(classify(snap([success(updated=ago(minutes=90))], heads=0)), [])
@@ -343,6 +378,34 @@ class CollectTests(unittest.TestCase):
         )
         self.assertEqual(snapshot["open_non_draft_heads"], 1)
         self.assertEqual(classify(snapshot), [])
+
+    def test_the_plan_job_is_read_only_for_a_run_that_evaluated_nothing(self):
+        # A run whose evaluate job never started is the only one the marker can qualify,
+        # so only its plan job's annotations cost a request.
+        api = Api(
+            runs=[raw_run(2, "success", ago(minutes=5)), raw_run(1, "success", ago(minutes=20))],
+            jobs={
+                2: [
+                    api_job("admit / plan", 201),
+                    api_job("admit / evaluate", 203, conclusion="skipped", started=False),
+                ],
+                1: [api_job("admit / plan", 101), api_job(EVALUATE, 103)],
+            },
+            annotations={201: [{"message": VERIFIED_UNCHANGED, "annotation_level": "notice"}], 103: []},
+            pulls=[pull("abc123")],
+        )
+        snapshot = MONITOR.collect(api, "Verjson/.github", NOW)
+        annotation_calls = sorted(path for path, _ in api.calls if path.endswith("/annotations"))
+        self.assertEqual(
+            annotation_calls,
+            [
+                "repos/Verjson/.github/check-runs/103/annotations",
+                "repos/Verjson/.github/check-runs/201/annotations",
+            ],
+        )
+        self.assertEqual(classify(snapshot), [])
+        newest = max(snapshot["runs"], key=lambda run: run["updated_at"])
+        self.assertTrue(MONITOR.qualifies(newest))
 
     def test_a_jobless_cancelled_run_from_the_api_stays_quiet(self):
         api = Api(
