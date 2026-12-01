@@ -12,6 +12,8 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0340](0340-dotgithub-2326-delta-arb/README.md) | 2026-11-30 | Archive the merge-admission sweep skip delta board |
+| [0339](0339-dotgithub-2326-delivery-arb/README.md) | 2026-11-30 | Archive the merge-admission sweep skip delivery board |
 | [0338](0338-verify-layered-nexus-snapshot-images/README.md) | 2026-11-30 | Verify layered OCI images through the protected Nexus snapshot gateway |
 | [0337](0337-dotgithub-2318-resume-arb/README.md) | 2026-11-30 | Archive the managed snapshot resume delivery board |
 | [0336](0336-dotgithub-2318-delivery-arb/README.md) | 2026-11-30 | Archive the fresh snapshot route delivery board |
