@@ -77,13 +77,17 @@ cat > "$scratch/ci-fake" <<'FAKE'
 set -euo pipefail
 WORK=$1; scenario=$2; shift 2
 GH_ORG=fixture
-use_source_writer() { [[ $1 == demo-repository ]]; }
+REPOS='other fixture-ci'
+WAVE0_CI_REPO=fixture-ci
+if [[ $scenario == unapproved ]]; then WAVE0_CI_REPO=''; fi
+if [[ $scenario == outside-wave ]]; then WAVE0_CI_REPO=fixture; fi
+use_source_writer() { [[ $1 == fixture-ci ]]; }
 git() {
   case $* in
     '-C checkout rev-parse --verify HEAD^{commit}') echo fixture-commit ;;
     '-C checkout push --force-with-lease=refs/heads/rehearsal/'*)
       ref=$4
-      [[ $ref == --force-with-lease=refs/heads/rehearsal/*: && $5 == https://github.com/fixture/demo-repository.git ]]
+      [[ $ref == --force-with-lease=refs/heads/rehearsal/*: && $5 == https://github.com/fixture/fixture-ci.git ]]
       expected=${ref#--force-with-lease=}; expected=${expected%:}
       [[ $6 == "fixture-commit:$expected" ]]
       printf '%s\n' "$expected" >> "$WORK/source-writes"
@@ -94,6 +98,11 @@ git() {
 FAKE
 sed -n '/^reserve_receipt() {$/,/^}$/p' "$runbook" >> "$scratch/ci-fake"
 printf '. "%s/ci-push"\n' "$scratch" >> "$scratch/ci-fake"
+for scenario in unapproved outside-wave; do
+  if output=$(bash "$scratch/ci-fake" "$WORK" "$scenario" rehearsal/ci-parity checkout 2>&1); then exit 1; fi
+  [[ $output == 'STOP: no CI-leg repository from the wave 0 set is approved for this window' ]]
+  [[ ! -e $WORK/source-writes && ! -e $WORK/ci-parity.source.oid ]]
+done
 bash "$scratch/ci-fake" "$WORK" accepted rehearsal/ci-parity checkout
 [[ $(cat "$WORK/ci-parity.source.oid") == fixture-commit ]]
 if bash "$scratch/ci-fake" "$WORK" lost-response rehearsal/ci-inject-failure checkout; then exit 1; fi

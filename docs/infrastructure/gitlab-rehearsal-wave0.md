@@ -47,22 +47,58 @@ ADR 0256 §7.
 | `<sha>`, `<run-id>`, `<job-id>` | The commit and the runs being compared (§9, §10) |
 
 `glab` must already be logged in to `<gitlab-host>` as an administrator. For read-only
-inventory and verification, `gh` must be logged in to GitHub with one of these:
-
-- a fine-grained token with *Metadata: read*, *Contents: read*, *Webhooks: read*,
-  *Secrets: read* and the read permissions named in §2.2, on the three repositories;
-- or a classic token with the `repo` scope, held by a user with the admin role on the
-  three repositories, used only for read operations.
+inventory and verification, `gh` must be logged in to GitHub with a classic token with
+the `repo` and `read:packages` scopes, held by a user with the admin role on the three
+repositories, used only for read operations.
+GitHub Packages answers only classic tokens, so a fine-grained token makes §2.2 stop at
+the package listing.
 
 Source mutations in §8.2 and §9 require a separate fine-grained writer profile for the
 single approved fixture, using an owner-verified identity and a separate `GH_CONFIG_DIR`
-outside `<work>`. The three-repository profile and classic fallback cannot authorize
-those writes. Grant *Contents: write* for that fixture. For §9, grant *Workflows: write*
-only for the reviewed caller and *Actions: write* only for the approved dispatch.
+outside `<work>`. The read-only profile cannot authorize those writes. Grant
+*Contents: write* for that fixture. For §9, grant *Workflows: write* only for the
+reviewed caller and *Actions: write* only for the approved dispatch.
 Any change to repository Actions settings stays with the source owner.
 
 §2.2 stops with the missing permission named when a listing is refused. Neither token is
 ever printed, written into `<work>`, or passed on a command line.
+
+### GitLab operator credential (ARB Q5-A)
+
+**Default, from wave 1 on.** Exactly one GitLab credential is in the operator
+environment at a time. It is newly issued for a named, non-`root` administrator who uses
+two-factor authentication:
+
+- scopes exactly `read_api` for §0 to §2;
+- replaced by a token with scopes exactly `api` from §3 through teardown;
+- each expires no later than the day after the window;
+- each is revoked when it is replaced or after its last use, and the receipt records the
+  verified revocation.
+
+A `root` identity needs an owner exception recorded on the tracking issue, and then only
+as a newly minted token with the same exact scopes and expiry. The §5 one-day
+service-account token is the one exception to "exactly one": §5 mints, uses and revokes
+it inside a single block.
+
+**Wave 0: owner-accepted deviation.** The owner accepted the residual risk of running
+wave 0 on the existing all-scope `root` token, which expires on 2026-12-30, instead of
+the narrowed per-phase tokens
+([go-ahead](https://github.com/verJSON/.github/issues/1264#issuecomment-7289239804)).
+Its scopes include `sudo` and `admin_mode`, so a leak during the window exposes the whole
+instance, not only the rehearsal group. The conditions are:
+
+- it is the only GitLab credential in the operator environment;
+- its value never appears in a file, log, argument list or persistent configuration
+  beyond `glab`'s own login, which uses the system keyring (`glab auth login
+  --use-keyring`) where the workstation has one, and otherwise a configuration file
+  readable only by the operator;
+- `operator_token_ok` (`env.sh`) passes at §2.1 and at the start of every block that
+  writes to GitLab through `glab` (§3, §4, §5, §6, §9 and §11): the token is active,
+  expires on 2026-12-30, belongs to `root`, and is the exact token §2.1 recorded in
+  `<work>`;
+- teardown revokes it last and proves the revocation (§11, *Revoke the operator token*),
+  and the receipt records it (§12). If teardown has not revoked it when the window
+  closes, the owner revokes it in the GitLab UI then and records that on #1264.
 
 **Run every block as a script.** Save it to a file and run it with `bash block.sh`.
 Never paste a block into an interactive shell: its `set -e` would end your session, and
@@ -74,10 +110,32 @@ sourcing `<work>/env.sh` (§1).
 - [ ] ARB has approved ADR 0258 and this plan.
 - [ ] The owner's go-ahead is recorded on #1264. It names the operator and the window,
       and says whether the CI leg (§9) is in scope.
+- [ ] The GitLab operator credential is the one the go-ahead approves (*GitLab operator
+      credential* above), and it is the only one in the operator environment.
+- [ ] The private operational record lists, with unknowns flagged, the instance state
+      that lies outside this plan (ARB Q3-A). None of it is written in this public
+      repository:
+  - the empty `unrwly` project in the production group. It was created before any wave
+    gate, outside ADR 0258's wave order; nobody fills it by hand. Its GitHub counterpart
+    is wave 2 by rule, so its production wave must handle the pre-existing path;
+  - another administrator's personal test project: owner, purpose, and whether CI and
+    shared runners stay on;
+  - the active non-administrator user without two-factor authentication;
+  - the stale `verjson-ci` and `verjson-git-runners` copies, with their runners and
+    credentials. No wave touches them before wave 3.
 - [ ] Run every block from the same immutable runbook commit that both forge owners
       reviewed for this window. Record the commit and verify the checkout before
       extracting or running any block.
 - [ ] The window does not overlap ADR 0256's nightly quiesce window.
+- [ ] Renovate is held on the three repositories for the whole window, and #1264 records
+      the hold. Any hold that changes no ref qualifies: for example, turning off
+      Dependency Updates for the three repositories in the Mend Renovate portal (the
+      hold #1264 records for this window), or
+      removing them from the Renovate App's repository selection. A committed
+      configuration change does not qualify. Put the hold in place before §2.2 captures
+      `<repo>.pre.refs`. Renovate pushes, rebases and deletes branches on its own
+      schedule; §7 fails on any source change that no sync carried, and §11's readback
+      fails on any change since §2.2.
 - [ ] The instance runs GitLab 18.11 or later (ADR 0258 §2). §2.1 checks it and stops
       otherwise.
 - [ ] `required-reviewers-rehearsal` still exists. If it does not, stop: the owner names
@@ -109,7 +167,10 @@ GL_SSH='ssh://git@<gitlab-ssh-host>:<gitlab-ssh-port>'
 GL_GROUP='<rehearsal-group>'
 GH_ORG='verJSON'
 WORK='<work>'
-REPOS='agile-ai-manifesto demo-repository required-reviewers-rehearsal'
+REPOS='agile-ai-manifesto required-reviewers-rehearsal scrm-schema'
+# The §9 CI-leg repository, one of REPOS. Empty until a later amendment of ADR 0258
+# chooses it (ARB Q2-A); §9 stops while it is empty.
+WAVE0_CI_REPO=''
 WAVE0_RUNBOOK_COMMIT='<reviewed-immutable-runbook-commit>'
 # ssh reads UserKnownHostsFile as a space-separated list, so no quoting makes a
 # whitespace path safe there.
@@ -118,6 +179,25 @@ case $WORK in *[[:space:]]*) echo 'STOP: <work> must not contain whitespace' >&2
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_TERMINAL_PROMPT=0
 GL_GROUP_MARKER='ADR 0258 wave 0 rehearsal. Disposable.'
 gl() { glab api --hostname "$GL_HOST" "$@"; }
+# The GitLab credential §0 approved for this window. Wave 0: the owner-accepted existing
+# root token, which expires on this date (ADR 0258 amendment 2026-11-30).
+WAVE0_OPERATOR_TOKEN_EXPIRES='2026-12-30'
+# operator_token_ok [record]: the token glab is using is active, unrevoked, expires on
+# that date and belongs to root. §2.1 passes `record` to keep its token ID in <work>;
+# every later call requires that exact token, so a different credential glab picks up
+# (an environment variable, another login) is refused, never revoked in its place.
+operator_token_ok() {
+  local id
+  id=$(gl personal_access_tokens/self 2>/dev/null | jq -ser --arg exp "$WAVE0_OPERATOR_TOKEN_EXPIRES" '
+    if length == 1 and (.[0] | .active == true and .revoked == false and .expires_at == $exp
+      and (.id | type == "number" and . > 0 and . == floor))
+    then .[0].id else error("unapproved token") end' 2>/dev/null) || return 1
+  if [ "${1-}" = record ] && [ ! -e "$WORK/operator.token.id" ]; then
+    printf '%s\n' "$id" > "$WORK/operator.token.id" || return 1
+  fi
+  [ "$(cat "$WORK/operator.token.id" 2>/dev/null)" = "$id" ] || return 1
+  gl user 2>/dev/null | jq -se 'length == 1 and (.[0] | .is_admin == true and .username == "root")' >/dev/null
+}
 pid() { cat "$WORK/$1.project.id"; }
 # gl_get <path>: print the body. Exit 0 if found, 4 only on HTTP 404, 1 on anything else.
 gl_get() {
@@ -168,6 +248,11 @@ captured_id() {
   id=$(cat "$1") || return 1
   [[ $id =~ ^[1-9][0-9]*$ ]] || return 1
   printf '%s\n' "$id"
+}
+# wave0_run_id: this run's identity, written once in §1. §5 puts it in the service
+# account's name, so teardown recognizes only the account this run created.
+wave0_run_id() {
+  grep -sx '[0-9a-f]\{12\}' "$WORK/run.id"
 }
 # Path and marker corroborate the create receipt. Neither replaces it.
 rehearsal_group() {
@@ -244,6 +329,30 @@ use_source_writer() {
   assert_target_fixture "$repo" \
     || { echo 'STOP: target fixture identity changed' >&2; return 1; }
 }
+# wave0_lfs_free <git-dir> <rev-list arguments>: exit 0 only when no commit reachable
+# from the selected refs has a .gitattributes, at any depth, that sets filter=lfs, and no
+# reachable blob is an LFS pointer. Exit 3 when LFS is found; exit 1 when history cannot
+# be read completely. -m and --full-history are both deliberate: without them `git log`
+# simplifies history and skips a side branch merged away with --no-ff.
+wave0_lfs_free() {
+  local git_dir=$1 attributes blobs oid n; shift
+  attributes=$(git -C "$git_dir" log -m --full-history --no-renames --format= --raw --no-abbrev "$@" \
+    -- ':(glob)**/.gitattributes' | awk '$4 !~ /^0+$/ { print $4 }' | LC_ALL=C sort -u) || return 1
+  blobs=$(git -C "$git_dir" rev-list --objects "$@" | cut -d' ' -f1 \
+    | git -C "$git_dir" cat-file --batch-check='%(objecttype) %(objectsize) %(objectname)' \
+    | awk '$NF == "missing" { bad = 1 } $1 == "blob" && $2 < 1024 { print $3 } END { exit bad }') \
+    || return 1
+  for oid in $attributes; do
+    n=$(git -C "$git_dir" cat-file blob "$oid" | { LC_ALL=C grep -c 'filter=lfs' || [ $? = 1 ]; }) \
+      || return 1
+    [ "$n" = 0 ] || return 3
+  done
+  for oid in $blobs; do
+    n=$(git -C "$git_dir" cat-file blob "$oid" \
+      | { LC_ALL=C grep -c '^version https://git-lfs\.github\.com/spec/' || [ $? = 1 ]; }) || return 1
+    [ "$n" = 0 ] || return 3
+  done
+}
 ssh_with() {
   printf 'ssh -F none -i %q -o IdentitiesOnly=yes -o IdentityAgent=none -o UserKnownHostsFile=%q -o StrictHostKeyChecking=yes' \
     "$WORK/$1" "$WORK/known_hosts"
@@ -258,6 +367,9 @@ git config --file "$WORK/gitconfig" core.hooksPath /dev/null
 git config --file "$WORK/gitconfig" credential.https://github.com.helper '!gh auth git-credential'
 git config --file "$WORK/gitconfig" user.name 'wave0 rehearsal'
 git config --file "$WORK/gitconfig" user.email 'wave0@invalid.example'
+# This run's identity, created once and never reused.
+[ -e "$WORK/run.id" ] || printf '%s\n' "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" > "$WORK/run.id"
+wave0_run_id >/dev/null || { echo 'STOP: unreadable run identity'; exit 1; }
 # Pin exactly one Ed25519 host key, and only if it matches the private record.
 ssh-keyscan -t ed25519 -p '<gitlab-ssh-port>' '<gitlab-ssh-host>' 2>/dev/null \
   | grep -v '^#' > "$WORK/known_hosts.candidate" || true
@@ -333,6 +445,7 @@ wave0_privileged_mfa() {
   done
 }
 wave0_privileged_mfa || fail=1
+operator_token_ok record || { echo 'STOP: the GitLab credential is not the one §0 approved'; fail=1; }
 gl --paginate 'groups?per_page=100&all_available=true' | jq -s -e --arg g "$GL_GROUP" \
   'add | all(.[]; .full_path != $g)' >/dev/null || { echo "STOP: $GL_GROUP already exists"; fail=1; }
 # Visibility: no GitLab project may be more visible than its GitHub repository.
@@ -361,6 +474,15 @@ something to work around in the rehearsal.
 
 ### 2.2 The three GitHub repositories
 
+Wave 1's rule (ADR 0258 §3) admits no release, environment, repository Actions secret or
+linked package, and no repository uses Git LFS. This block stops on any of them, and on
+any listing it cannot read completely. A listing that GitHub refuses is never read as
+empty. LFS is searched across the full history of every branch and tag, not only the
+default branch's tip.
+
+Package listings are organization-wide and answer only a classic token with
+`read:packages`; a fine-grained token cannot read them.
+
 ```sh
 . '<work>/env.sh'
 fail=0
@@ -375,21 +497,58 @@ none() {
     *) echo "STOP: $r has $n $1"; return 1 ;;
   esac
 }
-for r in $REPOS; do
-  gh api "repos/$GH_ORG/$r" --jq '[.full_name, .visibility, .archived, .default_branch] | @tsv'
-  gh api "repos/$GH_ORG/$r" --jq .default_branch > "$WORK/$r.default"
-  gh api "repos/$GH_ORG/$r" | jq -er '.id | select(type == "number" and . > 0 and . == floor)' \
-    > "$WORK/$r.github.id"
-  [ "$(gh api "repos/$GH_ORG/$r" --jq .archived)" = false ] || { echo "STOP: $r archived"; fail=1; }
+# linked_packages <repo>: how many organization packages, of any type, link to it.
+linked_packages() {
+  local type n total=0
+  for type in npm maven rubygems docker nuget container; do
+    n=$(gh api --paginate "orgs/$GH_ORG/packages?package_type=$type&per_page=100" 2>/dev/null \
+      | jq -se --arg repo "$GH_ORG/$1" '
+        if length > 0 and all(.[]; type == "array")
+        then [add[] | select((.repository.full_name // "" | ascii_downcase) == ($repo | ascii_downcase))]
+          | length
+        else error("unreadable package listing") end' 2>/dev/null) || return 1
+    total=$((total + n))
+  done
+  printf '%s\n' "$total"
+}
+wave0_source_preflight() {
+  local r=$1 fail=0 meta n rc git_dir
+  meta=$(gh api "repos/$GH_ORG/$r" 2>/dev/null) \
+    && jq -e '.id | type == "number" and . > 0 and . == floor' <<<"$meta" >/dev/null \
+    || { echo "STOP: cannot read $r"; return 1; }
+  jq -r '[.full_name, .visibility, .archived, .default_branch] | @tsv' <<<"$meta"
+  # The caller's `|| fail=1` suspends set -e in here, so every write checks itself.
+  jq -er .default_branch <<<"$meta" > "$WORK/$r.default" || { echo "STOP: cannot record $r"; return 1; }
+  jq -er .id <<<"$meta" > "$WORK/$r.github.id" || { echo "STOP: cannot record $r"; return 1; }
+  [ "$(jq -r .archived <<<"$meta")" = false ] || { echo "STOP: $r archived"; fail=1; }
   none 'webhooks' 'Webhooks: read' "repos/$GH_ORG/$r/hooks" length || fail=1
   none 'Actions secrets' 'Secrets: read' "repos/$GH_ORG/$r/actions/secrets" .total_count || fail=1
   none 'environments' 'Actions: read' "repos/$GH_ORG/$r/environments" .total_count || fail=1
-  if gh api "repos/$GH_ORG/$r/contents/.gitattributes" --jq .content 2>/dev/null | base64 -d | grep -q 'filter=lfs'; then
-    echo "STOP: $r uses Git LFS"; fail=1
+  none 'releases' 'Contents: read' "repos/$GH_ORG/$r/releases?per_page=100" length || fail=1
+  if n=$(linked_packages "$r"); then
+    [ "$n" = 0 ] || { echo "STOP: $r has $n linked packages"; fail=1; }
+  else
+    echo "STOP: cannot list packages linked to $r; gh needs a classic token with read:packages"; fail=1
   fi
-  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 > "$WORK/$r.pre.refs"
-  echo "$r: $(wc -l < "$WORK/$r.pre.refs") head and tag refs"
-done
+  git_dir="$WORK/$r.preflight.git"
+  rm -rf "$git_dir" && git init --bare -q "$git_dir" \
+    && git -C "$git_dir" fetch -q --no-tags "https://github.com/$GH_ORG/$r.git" \
+    '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 2>/dev/null \
+    && git -C "$git_dir" rev-parse -q --verify "refs/heads/$(cat "$WORK/$r.default")" >/dev/null \
+    || { echo "STOP: cannot fetch the full history of $r"; return 1; }
+  rc=0; wave0_lfs_free "$git_dir" --all || rc=$?
+  case $rc in
+    0) ;;
+    3) echo "STOP: $r uses Git LFS in history reachable from a branch or tag"; fail=1 ;;
+    *) echo "STOP: cannot read the full history of $r"; fail=1 ;;
+  esac
+  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | LC_ALL=C sort -k2 \
+    > "$WORK/$r.pre.refs" || { echo "STOP: cannot list the refs of $r"; return 1; }
+  echo "$r: $(wc -l < "$WORK/$r.pre.refs") head and tag refs," \
+    "$(git -C "$git_dir" for-each-ref refs/tags/ | wc -l) tags"
+  return "$fail"
+}
+for r in $REPOS; do wave0_source_preflight "$r" || fail=1; done
 exit "$fail"
 ```
 
@@ -401,6 +560,7 @@ exit "$fail"
 
 ```sh
 . '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
 snapshot_ok groups || { echo 'STOP: invalid group snapshot'; exit 1; }
 reserve_receipt "$WORK/group.id"
 group_id=$(jq -n --arg g "$GL_GROUP" --arg m "$GL_GROUP_MARKER" '{name: $g, path: $g, visibility: "private",
@@ -421,6 +581,7 @@ rehearsal_group >/dev/null
 
 ```sh
 . '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
 snapshot_ok projects || { echo 'STOP: invalid project snapshot'; exit 1; }
 g=$(rehearsal_group) || { echo 'STOP: cannot prove rehearsal group ownership'; exit 1; }
 gid=$(jq -er .id <<<"$g")
@@ -448,7 +609,8 @@ for r in $REPOS; do
     and .visibility == "private" and .lfs_enabled == false and .shared_runners_enabled == false
     and ([.issues_access_level, .merge_requests_access_level, .wiki_access_level,
           .snippets_access_level, .builds_access_level, .container_registry_access_level,
-          .package_registry_access_level] | all(. == "disabled")))' >/dev/null \
+          .package_registry_access_level, .pages_access_level, .releases_access_level,
+          .environments_access_level] | all(. == "disabled")))' >/dev/null \
     || { echo "STOP: $r settings did not read back as requested"; exit 1; }
   [ "$(gl "projects/$(pid "$r")/hooks" | jq length)" = 0 ] || { echo "STOP: $r has hooks"; exit 1; }
 done
@@ -471,14 +633,29 @@ Deploy keys in `allowed_to_push` and `allowed_to_create` (§5.5) are Free only f
 GitLab 18.10, and service accounts only from 18.11; §2.1 has already refused an older
 instance.
 
+Every create below follows §3's receipt rule: the receipt is reserved before the POST,
+and only a response that matches the request, and whose ID is absent from §2.1's
+snapshot, fills it. An ambiguous response leaves the receipt empty, stops the block, and
+§11 records it as unresolved cleanup, which fails the rehearsal. If GitLab rejects the
+group service account, stop: never fall back to a user, administrator or `root` key.
+
 ```sh
 . '<work>/env.sh'
-gid=$(cat "$WORK/group.id")
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
+gid=$(captured_id "$WORK/group.id") || { echo 'STOP: no verified group receipt'; exit 1; }
+rehearsal_group >/dev/null || { echo 'STOP: cannot prove rehearsal group ownership'; exit 1; }
+for snap in users deploy_keys; do snapshot_ok "$snap" || { echo "STOP: invalid pre-$snap.json"; exit 1; }; done
+run=$(wave0_run_id) || { echo 'STOP: no run identity; run §1 first'; exit 1; }
 # 5.1 The service account: no password, no UI sign-in, Maintainer on the three projects only.
-jq -n '{name: "verJSON mirror (wave 0 rehearsal)"}' \
-| gl -X POST "groups/$gid/service_accounts" -H 'Content-Type: application/json' --input - \
-| jq -er '.id' > "$WORK/sa.id"
-sa=$(cat "$WORK/sa.id")
+sa_name="verJSON mirror (wave 0 rehearsal $run)"
+sa_username="wave0-mirror-$run"
+reserve_receipt "$WORK/sa.id"
+sa=$(jq -n --arg n "$sa_name" --arg u "$sa_username" '{name: $n, username: $u}' \
+  | gl -X POST "groups/$gid/service_accounts" -H 'Content-Type: application/json' --input - \
+  | capture_create_id users '.name == $name and .username == $username' \
+      --arg name "$sa_name" --arg username "$sa_username") \
+  || { echo 'STOP: service account creation outcome unverified; preserve the empty receipt'; exit 1; }
+printf '%s\n' "$sa" > "$WORK/sa.id"
 sa_tokens="groups/$gid/service_accounts/$sa/personal_access_tokens"
 for r in $REPOS; do
   gl -X POST "projects/$(pid "$r")/members" -F user_id="$sa" -F access_level=40 >/dev/null
@@ -489,6 +666,26 @@ for r in $REPOS; do
   ssh-keygen -q -t ed25519 -N '' -C "wave0-mirror-$r" -f "$WORK/$r.key"
   ssh-keygen -q -t ed25519 -N '' -C "wave0-readonly-$r" -f "$WORK/$r.ro.key"
 done
+# key_check: a deploy key response must carry the exact public key and its fingerprint.
+key_check='.title == $t and .can_push == $push and .fingerprint_sha256 == $fp
+  and (.key | split(" ") | .[:2] | join(" ")) == $m'
+# create_key <repo> <write|read-only>: read a create response on stdin, receipt it, then
+# require the key to read back on exactly that repository's project.
+create_key() {
+  local r=$1 kind=$2 file title push receipt fp material id
+  case $kind in
+    write) file=$r.key.pub; title=wave0-mirror-$r; push=true; receipt=$r.key.id ;;
+    *) file=$r.ro.key.pub; title=wave0-readonly-$r; push=false; receipt=$r.ro.key.id ;;
+  esac
+  fp=$(ssh-keygen -E sha256 -lf "$WORK/$file" | awk '{ print $2 }') || return 1
+  material=$(awk 'NR == 1 { print $1 " " $2 }' "$WORK/$file") || return 1
+  id=$(capture_create_id deploy_keys "$key_check" --arg t "$title" --argjson push "$push" \
+    --arg fp "$fp" --arg m "$material") || return 1
+  printf '%s\n' "$id" > "$WORK/$receipt" || return 1
+  gl "projects/$(pid "$r")/deploy_keys/$id" | jq -se --argjson id "$id" --arg t "$title" \
+    --argjson push "$push" --arg fp "$fp" --arg m "$material" \
+    "length == 1 and (.[0] | .id == \$id and $key_check)" >/dev/null
+}
 
 # 5.3 Write keys, created as the service account. No glab debug output from here on.
 export GLAB_DEBUG=false GLAB_DEBUG_HTTP=false
@@ -506,27 +703,31 @@ hdr=$(jq -n --arg d '<tomorrow>' '{name: "wave0-deploy-keys", scopes: ["api"], e
 for r in $REPOS; do
   body=$(jq -n --arg t "wave0-mirror-$r" --rawfile k "$WORK/$r.key.pub" \
     '{title: $t, key: ($k | rtrimstr("\n")), can_push: true}')
+  reserve_receipt "$WORK/$r.key.id"
   # The header reaches curl on a pipe from a shell builtin, never in argv or a file.
   printf '%s\n' "$hdr" \
   | curl -q --fail-with-body -sS -H @- -H 'Content-Type: application/json' \
       -X POST --data "$body" "https://$GL_HOST/api/v4/projects/$(pid "$r")/deploy_keys" \
-  | jq -er .id > "$WORK/$r.key.id"
+  | create_key "$r" write \
+    || { echo "STOP: $r write deploy key creation outcome unverified; preserve the empty receipt"; exit 1; }
 done
 revoke_sa_tokens
 trap - EXIT
 
 # 5.4 Read-only keys, for verification (§7) and the negative test (§8.1).
 for r in $REPOS; do
+  reserve_receipt "$WORK/$r.ro.key.id"
   jq -n --arg t "wave0-readonly-$r" --rawfile k "$WORK/$r.ro.key.pub" \
     '{title: $t, key: ($k | rtrimstr("\n")), can_push: false}' \
   | gl -X POST "projects/$(pid "$r")/deploy_keys" -H 'Content-Type: application/json' --input - \
-  | jq -er .id > "$WORK/$r.ro.key.id"
+  | create_key "$r" read-only \
+    || { echo "STOP: $r read-only deploy key creation outcome unverified; preserve the empty receipt"; exit 1; }
 done
 
 # 5.5 Protections, created before the first push. Exact default-branch name only, so no
 #     wildcard can widen it (most-permissive-rule semantics).
 for r in $REPOS; do
-  kid=$(cat "$WORK/$r.key.id"); def=$(cat "$WORK/$r.default")
+  kid=$(captured_id "$WORK/$r.key.id"); def=$(cat "$WORK/$r.default")
   jq -n --arg n "$def" --argjson k "$kid" '{name: $n, push_access_level: 0,
     merge_access_level: 0, allow_force_push: false, allowed_to_push: [{deploy_key_id: $k}]}' \
   | gl -X POST "projects/$(pid "$r")/protected_branches" -H 'Content-Type: application/json' --input - >/dev/null
@@ -539,8 +740,8 @@ done
 
 ```sh
 . '<work>/env.sh'
-gid=$(cat "$WORK/group.id"); sa=$(cat "$WORK/sa.id")
-gl "users/$sa" | jq -e '.is_admin == false' >/dev/null
+gid=$(cat "$WORK/group.id"); sa=$(cat "$WORK/sa.id"); run=$(wave0_run_id)
+gl "users/$sa" | jq -e --arg u "wave0-mirror-$run" '.is_admin == false and .username == $u' >/dev/null
 gl "groups/$gid/service_accounts/$sa/personal_access_tokens" | jq -e '[.[] | select(.active)] | length == 0' >/dev/null \
   || { echo 'STOP: the service account still has an active token'; exit 1; }
 for r in $REPOS; do
@@ -589,11 +790,14 @@ git -C "$bare" fetch -q --prune --no-tags "$gl_url" \
   '+refs/heads/*:refs/gitlab/heads/*' '+refs/tags/*:refs/gitlab/tags/*'
 # Policy: tags never move or disappear; the default branch only fast-forwards.
 fail=0
+# Listed first, so a failed listing stops under set -e instead of passing the check.
+gitlab_tags=$(git -C "$bare" for-each-ref --format='%(objectname) %(refname)' refs/gitlab/tags/)
 while read -r oid ref; do
+  [ -n "$ref" ] || continue
   t=${ref#refs/gitlab/tags/}
   now=$(git -C "$bare" rev-parse -q --verify "refs/incoming/tags/$t" || true)
   [ "$now" = "$oid" ] || { echo "REFUSE $r: tag $t moved or was deleted on GitHub" >&2; fail=1; }
-done < <(git -C "$bare" for-each-ref --format='%(objectname) %(refname)' refs/gitlab/tags/)
+done <<<"$gitlab_tags"
 new=$(git -C "$bare" rev-parse -q --verify "refs/incoming/heads/$def") \
   || { echo "REFUSE $r: default branch $def is missing on GitHub" >&2; exit 3; }
 old=$(git -C "$bare" rev-parse -q --verify "refs/gitlab/heads/$def" || true)
@@ -601,21 +805,46 @@ if [ -n "$old" ] && ! git -C "$bare" merge-base --is-ancestor "$old" "$new"; the
   echo "REFUSE $r: $def on GitHub is not a fast-forward of GitLab's" >&2; fail=1
 fi
 [ "$fail" = 0 ] || exit 3
-# Branches, including deletions, in one atomic push. Then tags: never forced or pruned.
-git -C "$bare" push -q --atomic --prune "$gl_url" '+refs/incoming/heads/*:refs/heads/*'
-if [ -n "$(git -C "$bare" for-each-ref refs/incoming/tags/)" ]; then
-  git -C "$bare" push -q --atomic "$gl_url" 'refs/incoming/tags/*:refs/tags/*'
-fi
+# §2.2 proved no LFS at preflight. Re-check everything fetched since, before pushing it.
+rc=0; wave0_lfs_free "$bare" --glob='refs/incoming/*' || rc=$?
+case $rc in
+  0) ;;
+  3) echo "REFUSE $r: Git LFS in history reachable from GitHub" >&2; exit 3 ;;
+  *) echo "STOP: cannot read the fetched history of $r" >&2; exit 1 ;;
+esac
+# One atomic push: branch updates, explicit branch deletions and new tags succeed or fail
+# together, so a refused tag leaves every GitLab ref as it was. Tags are never forced or
+# pruned; the checks above already refused any that moved or disappeared.
+# Deletions and new tags are set differences of the two name lists, never inferred from
+# a failed lookup.
+names() { git -C "$bare" for-each-ref --format='%(refname:lstrip=3)' "$1" | LC_ALL=C sort; }
+incoming_heads=$(names refs/incoming/heads/)
+gitlab_heads=$(names refs/gitlab/heads/)
+incoming_tags=$(names refs/incoming/tags/)
+gitlab_tag_names=$(names refs/gitlab/tags/)
+deleted_heads=$(LC_ALL=C comm -13 <(printf '%s\n' "$incoming_heads") <(printf '%s\n' "$gitlab_heads"))
+new_tags=$(LC_ALL=C comm -23 <(printf '%s\n' "$incoming_tags") <(printf '%s\n' "$gitlab_tag_names"))
+specs=()
+for b in $incoming_heads; do specs+=("+refs/incoming/heads/$b:refs/heads/$b"); done
+for b in $deleted_heads; do specs+=(":refs/heads/$b"); done
+for t in $new_tags; do specs+=("refs/incoming/tags/$t:refs/tags/$t"); done
+git -C "$bare" push -q --atomic "$gl_url" "${specs[@]}"
+# The ref map this sync pushed, in ls-remote form. verify.sh compares both forges with it.
+git -C "$bare" for-each-ref refs/incoming/ --format='%(objectname)%09%(refname)%(if)%(*objectname)%(then)%0a%(*objectname)%09%(refname)^{}%(end)' \
+  | sed 's#\trefs/incoming/#\trefs/#' | LC_ALL=C sort -k2 > "$WORK/$r.sync.refs.new"
+mv "$WORK/$r.sync.refs.new" "$WORK/$r.sync.refs"
 echo "SYNCED $r $def=$new"
 ```
 
 If GitLab answers that it does not support atomic pushes, stop and record it. Do not drop
-`--atomic`.
+`--atomic`. A failed or refused sync keeps the previous `<repo>.sync.refs`, so verify still
+compares against what GitLab last accepted.
 
 Run it for each repository, then set and check the default branch:
 
 ```sh
 . '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
 for r in $REPOS; do
   bash "$WORK/sync.sh" "$r"
   gl -X PUT "projects/$(pid "$r")" -f default_branch="$(cat "$WORK/$r.default")" >/dev/null
@@ -627,17 +856,23 @@ done
 
 ## 7. Verify refs and history (read-only)
 
-Save this as `<work>/verify.sh`. It reads GitLab with the read-only key.
+Save this as `<work>/verify.sh`. It reads GitLab with the read-only key. Both forges are
+compared with the ref map the last successful sync recorded, not with each other, so a
+GitHub change that no sync carried (Renovate, another writer) fails verify instead of
+being read as lag. §8.2's probes change the source on purpose; each one is followed by a
+sync, whose map then holds the expected change.
 
 ```sh
 #!/usr/bin/env bash
 # Usage: bash <work>/verify.sh <repository>. Exit 0 only if every check passes.
 . '<work>/env.sh'
 r=$1; v="$WORK/verify-$r"; rm -rf "$v"; mkdir -p "$v"
+synced="$WORK/$r.sync.refs"
+[ -s "$synced" ] || { echo "FAIL $r: no ref map from a successful sync"; exit 1; }
 export GIT_SSH_COMMAND; GIT_SSH_COMMAND=$(ssh_with "$r.ro.key")
 declare -A url=([github]="https://github.com/$GH_ORG/$r.git" [gitlab]="$GL_SSH/$GL_GROUP/$r.git")
 for side in github gitlab; do
-  git ls-remote "${url[$side]}" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 > "$v/$side.refs"
+  git ls-remote "${url[$side]}" | awk '$2 ~ /^refs\/(heads|tags)\//' | LC_ALL=C sort -k2 > "$v/$side.refs"
   git init --bare -q "$v/$side.git"
   git -C "$v/$side.git" fetch -q --no-tags "${url[$side]}" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
   git -C "$v/$side.git" rev-list --objects --all | cut -d' ' -f1 | sort > "$v/$side.objects"
@@ -646,7 +881,8 @@ for side in github gitlab; do
     echo pass > "$v/$side.fsck"; else echo fail > "$v/$side.fsck"; fi
 done
 fail=0
-diff -u "$v/github.refs" "$v/gitlab.refs" || { echo "FAIL $r: refs differ"; fail=1; }
+diff -u "$synced" "$v/gitlab.refs" || { echo "FAIL $r: GitLab refs differ from the last sync's ref map"; fail=1; }
+diff -u "$synced" "$v/github.refs" >&2 || { echo "FAIL $r: GitHub refs moved since the last sync"; fail=1; }
 cmp -s "$v/github.objects" "$v/gitlab.objects" || { echo "FAIL $r: object sets differ"; fail=1; }
 cmp -s "$v/github.fsck" "$v/gitlab.fsck" || { echo "FAIL $r: fsck verdicts differ"; fail=1; }
 [ "$(cat "$v/github.fsck")" = pass ] || { echo "HOLD $r: fsck fails on GitHub's copy (ADR 0258 §4)"; fail=1; }
@@ -664,7 +900,7 @@ for r in $REPOS; do bash "$WORK/verify.sh" "$r"; done
 **Pass:**
 
 - no `FAIL` or `HOLD` lines;
-- the ref diff is empty, including peeled `^{}` tag lines;
+- both ref diffs against the sync's map are empty, including peeled `^{}` tag lines;
 - the object lists are byte-identical;
 - `git fsck --strict` passes on both sides.
 
@@ -715,8 +951,10 @@ for r in $REPOS; do
 done
 ```
 
-None of the three repositories has a tag before §8.2. The tag-deletion test therefore
-runs there.
+§8.1 does not try a tag deletion: that needs a tag the rehearsal created, so the test runs
+in §8.2. §2.2 prints each repository's tag count. On 2026-11-30 none of the three had a
+tag, so wave 0 does not prove that an existing annotated or signed tag keeps its exact
+bytes. Record the tag coverage achieved in the receipt (§12); wave 1 owes that proof.
 
 ### 8.2 Incremental sync probes in `required-reviewers-rehearsal`
 
@@ -806,8 +1044,10 @@ is first measured in wave 1, against the scheduled worker.
 - [ ] `verjson-ci` has released, at an immutable version, the generator for the GitLab
       caller (verjson-ci#30). Until it exists, this section cannot run, and no caller is
       written by hand.
-- [ ] The owner has decided whether Actions is enabled on `demo-repository` for the
-      comparison window (#1869).
+- [ ] A later amendment of ADR 0258 has chosen the CI-leg repository from the wave 0
+      set, and `WAVE0_CI_REPO` in `env.sh` names it. The block below stops while it is
+      empty. The owner has decided whether Actions is enabled on it for the comparison
+      window (#1869).
 - [ ] Both forge owners approved the optional leg, its exact fixture IDs, isolated
       writer profile, branch names and intended workflow effects under §8. The
       approvals name the reviewed runbook commit and apply to this window.
@@ -823,15 +1063,19 @@ is first measured in wave 1, against the scheduled worker.
 
 Save this source push block as `<work>/ci-source-push.sh`. Pass the exact branch name
 and the approved local checkout of the prepared commit. Do not bypass this block
-with a direct push. The private source-writer record follows §8.2 for
-`demo-repository`.
+with a direct push. The private source-writer record follows §8.2 for the CI-leg
+repository.
 
 ```sh
 #!/usr/bin/env bash
 . '<work>/env.sh'
 branch=$1
 case $branch in rehearsal/ci-parity|rehearsal/ci-inject-failure) ;; *) exit 1 ;; esac
-R=demo-repository
+R=${WAVE0_CI_REPO:-}
+if [ -z "$R" ] || [[ " $REPOS " != *" $R "* ]]; then
+  echo 'STOP: no CI-leg repository from the wave 0 set is approved for this window' >&2
+  exit 1
+fi
 use_source_writer "$R" || { echo 'STOP: approved source writer unavailable'; exit 1; }
 ref="refs/heads/$branch"
 oid=$(git -C "$2" rev-parse --verify 'HEAD^{commit}')
@@ -843,24 +1087,25 @@ printf '%s\n' "$oid" > "$receipt"
 
 **Steps:**
 
-1. **Generate the callers.** On a new GitHub branch `rehearsal/ci-parity` of
-   `demo-repository`, run `<verjson-ci-generator-command>` from that pinned release for
-   the GitHub and GitLab callers of the repository's portable, credentialless workload
-   (`proof-html`). Push with the block above. Do not merge it.
-2. **Admit the branch on GitLab.** Protect `rehearsal/*` on the GitLab project, pushable
-   only by the deploy key, as in §5.5, so the protected-only runner admits it. Set
+1. **Generate the callers.** On a new GitHub branch `rehearsal/ci-parity` of the CI-leg
+   repository, run `<verjson-ci-generator-command>` from that pinned release for the
+   GitHub and GitLab callers of the repository's portable, credentialless workload,
+   which the amendment that chooses the repository names. Push with the block above.
+   Do not merge it.
+2. **Admit the branch on GitLab.** In a block that starts with `operator_token_ok`, as §5
+   does, protect `rehearsal/*` on the GitLab project, pushable only by the deploy key, as
+   in §5.5, so the protected-only runner admits it. Set
    `builds_access_level` to `enabled`. If the generator writes the caller somewhere other
    than `.gitlab-ci.yml`, set `ci_config_path` to that path.
-3. **Run the GitLab leg.** Run `sync.sh demo-repository`. The mirror push creates the
+3. **Run the GitLab leg.** Run `sync.sh "$WAVE0_CI_REPO"`. The mirror push creates the
    pipeline. Record it with
-   `gl "projects/$(pid demo-repository)/pipelines?sha=<sha>"`.
+   `gl "projects/$(pid "$WAVE0_CI_REPO")/pipelines?sha=<sha>"`.
 4. **Run the GitHub leg.** In a dedicated script that sources `env.sh` and successfully
-   calls `use_source_writer demo-repository`, run
-   `gh workflow run <github-caller-workflow> --repo verJSON/demo-repository --ref rehearsal/ci-parity`,
+   calls `use_source_writer "$WAVE0_CI_REPO"`, run
+   `gh workflow run <github-caller-workflow> --repo "verJSON/$WAVE0_CI_REPO" --ref rehearsal/ci-parity`,
    then `gh run watch`.
 5. **Inject a failure.** Use the same source push block for
-   `rehearsal/ci-inject-failure`, with one commit that breaks the declared workload,
-   such as a broken link in `index.html`.
+   `rehearsal/ci-inject-failure`, with one commit that breaks the declared workload.
    Repeat steps 3 and 4 for it.
 
 ## 10. Compare GitLab with GitHub Actions (read-only)
@@ -872,7 +1117,7 @@ Apply ADR 0162's conformance contract to each pair of runs:
 - **Same image.** Both result envelopes name the same OCI digest.
 - **Same outcome.** Fetch both envelopes:
   - `gh run download <run-id> -n <envelope-artifact> -D "$WORK/ci/github"`;
-  - `gl "projects/$(pid demo-repository)/jobs/<job-id>/artifacts/<envelope-path>"`.
+  - `gl "projects/$(pid "$WAVE0_CI_REPO")/jobs/<job-id>/artifacts/<envelope-path>"`.
 
   Normalize them with the `verjson-ci` release's own normalizer
   (`<verjson-ci-normalize-command>`), never a hand-written one. The normalized envelopes
@@ -950,6 +1195,7 @@ confirm_captured_account_absent() {
   [ "$rc" = 4 ] || stop 'captured service account is not confirmed absent'
 }
 gl user | jq -e '.is_admin == true' >/dev/null || stop 'GitLab administrator required'
+operator_token_ok || stop 'the GitLab credential is not the one §0 approved'
 for snap in groups projects users deploy_keys runners; do
   snapshot_ok "$snap" || stop "missing or invalid pre-$snap.json"
 done
@@ -985,8 +1231,9 @@ if [ -n "$gid" ]; then
   accounts=$(teardown_list "$accounts_path") || stop 'cannot enumerate service accounts'
   [ "$descendants" = '[]' ] || stop 'rehearsal group has descendants'
   confirm_omitted_projects "$projects"
-  jq -e --arg sa "$sa" 'all(.[]; (.id | tostring) == $sa
-    and .name == "verJSON mirror (wave 0 rehearsal)")' <<<"$accounts" >/dev/null \
+  run=$(wave0_run_id) || stop 'missing run identity'
+  jq -e --arg sa "$sa" --arg name "verJSON mirror (wave 0 rehearsal $run)" 'all(.[]; (.id | tostring) == $sa
+    and .name == $name)' <<<"$accounts" >/dev/null \
     || stop 'unrecognized service account'
   if [ "$accounts" = '[]' ]; then confirm_captured_account_absent; fi
   project_ids=() key_routes=() project_names=()
@@ -1076,12 +1323,10 @@ After teardown, by hand:
     `<branch-basename>.source.oid` as an explicit deletion lease and the same
     approved writer profile and fixture ID. Leave unrecorded, empty or changed
     refs alone and report their state;
-  - put `demo-repository`'s Actions setting back to its preflight state.
-- Remove the local material:
-  `find '<work>' -type f -name '*.key' -exec shred -u {} +`, then `rm -rf '<work>'`.
-  Do this only after the readback below has passed. `shred` is best effort: it cannot
-  guarantee erasure on journaling or copy-on-write filesystems, or under WSL, which is
-  why `<work>` should be memory-backed. The keys are revoked on GitLab either way.
+  - put the CI-leg repository's Actions setting back to its preflight state.
+
+Keep `<work>` until the end of §12: the readback and the operator token revocation below
+both source `<work>/env.sh`.
 
 **Read back** (read-only). Run it before removing `<work>`.
 
@@ -1089,7 +1334,7 @@ After teardown, by hand:
 . '<work>/env.sh'
 fail=0
 for r in $REPOS; do
-  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | sort -k2 \
+  git ls-remote "https://github.com/$GH_ORG/$r.git" | awk '$2 ~ /^refs\/(heads|tags)\//' | LC_ALL=C sort -k2 \
     | diff -u "$WORK/$r.pre.refs" - || { echo "FAIL: GitHub refs of $r differ from preflight"; fail=1; }
 done
 for kind in users runners/all projects deploy_keys; do
@@ -1142,9 +1387,34 @@ GitLab deletes users in a background job. If only the service account still show
 Teardown does not remove the rehearsal projects from backups already taken. Under
 ADR 0256 they persist for up to 400 days (ADR 0258 §8).
 
+**Revoke the operator token** (owner-accepted deviation, ARB Q5-A). Run it as the
+last GitLab call: after the readback above has passed, and after every other GitLab read
+this window needs. It also runs when the rehearsal stopped, once teardown is done or
+recorded as unresolved. From then on, no GitLab call in this plan works. Only a by-hand
+revocation it asks for, the §12 receipt, and the removal of `<work>` follow it.
+
+```sh
+. '<work>/env.sh'
+operator_token_ok || { echo 'STOP: the GitLab credential is not the one §0 approved'; exit 1; }
+gl -X DELETE personal_access_tokens/self >/dev/null 2>&1 || true
+# Only an HTTP 401 proves revocation. Any other answer leaves the token's state unknown.
+rc=0; gl personal_access_tokens/self >/dev/null 2>"$WORK/revoke.err" || rc=$?
+if [ "$rc" = 0 ] || ! grep -q '(HTTP 401)' "$WORK/revoke.err"; then
+  echo 'FAIL: the operator token still answers or its state is unknown; revoke it in the UI, run glab auth logout, and record it' >&2
+  exit 1
+fi
+echo 'REVOKED: the operator token (GitLab answers HTTP 401)'
+# Do not leave the revoked credential stored on the workstation.
+glab auth logout --hostname "$GL_HOST" >/dev/null 2>&1 || echo 'WARN: remove the stored glab login by hand' >&2
+```
+
 ## 12. Receipt
 
 Post this on #1264. Leave out hostnames, IDs, keys, fingerprints and paths.
+
+`PASS` or `PARTIAL` needs §0 to §8 to have completed successfully; with the CI leg
+blocked, the result is `PARTIAL`. A run that stopped is a failed run (`FAIL`) even when
+its teardown was clean, and unresolved cleanup is recorded as such.
 
 ```text
 ADR 0258 wave 0 rehearsal: <PASS | FAIL | PARTIAL>
@@ -1153,7 +1423,18 @@ Owner approval: <link>   CI leg: <ran | blocked: #208 | blocked: generator>
 Per repository (from §7): <repo> refs=<n> objects=<n> objects-sha256=<hash> fsck=<pass|fail>
 Negative tests (§8.1): <pass | fail with reason>
 Probes (§8.2): branch create/delete <pass>; tag protected <pass>; moved and missing tags refused <pass>
+Tag coverage: <tags mirrored per repository; annotated or signed tag objects proven | none, owed by wave 1>
 CI comparison (§10): <same commit, digest and normalized outcome; injected failure | n/a>
-Teardown readback (§11): <pass | fail>
+Teardown readback (§11): <pass | fail | unresolved cleanup: list>
+Operator token: <revoked, HTTP 401 verified | not revoked: reason>   Credential: <owner-accepted existing root token (Q5-A deviation) | per-phase tokens>
 Deviations from this plan: <none | list>
 ```
+
+**Remove the local material** (the last step, by hand). Do it only after the revoke block
+in §11 has run, any revocation it asked for by hand is done, and the receipt above,
+with its operator token line, is posted on #1264. Until then the workspace is still
+needed: the revoke block sources `<work>/env.sh`, and the receipt reads its results from
+`<work>`. Then run `find '<work>' -type f -name '*.key' -exec shred -u {} +`, then
+`rm -rf '<work>'`. `shred` is best effort: it cannot guarantee erasure on journaling or
+copy-on-write filesystems, or under WSL, which is why `<work>` should be memory-backed.
+The keys are revoked on GitLab either way.

@@ -3,7 +3,8 @@
 - **Date:** 2026-11-05
 - **Status:** Proposed. The owner approved the design and a rehearsal of 2–3 repositories.
   Nothing in this record has been executed. The rehearsal runs only after ARB review and
-  an explicit owner go-ahead.
+  an explicit owner go-ahead. Amended 2026-11-30 with the ARB's mandatory pre-execution
+  corrections (see the amendment at the end).
 - **Issue:** [verJSON/.github#1264](https://github.com/verJSON/.github/issues/1264)
 - **Related:** [#2032](https://github.com/verJSON/.github/issues/2032),
   [verjson-ci#30](https://github.com/verJSON/verjson-ci/issues/30),
@@ -266,12 +267,25 @@ few dependents.
 
 | Repository | Visibility | Why |
 | --- | --- | --- |
-| `agile-ai-manifesto` | Public | 10 KB in 10 files. One branch and no tags. No workflows (Actions off), packages, releases, repository secrets, environments, webhooks, open issues or pull requests. Nothing in this repository references it. It proves the minimal path and the visibility rule: a public GitHub repository becomes a *private* GitLab project. Its website deploys from GitHub through Cloudflare. The rehearsal never changes the repository, and it proves no integration follows the mirror. |
-| `demo-repository` | Private | 18 KB in 13 files. Two branches. No repository secrets, environments, webhooks, packages or LFS. Actions off. It is the **CI-leg candidate**: it has one portable, credentialless workload (`proof-html`) next to five merge-gate workflows that stay on GitHub under ADR 0161's privileged class, so the rehearsal exercises workload classification too. The only references to it here are historical captures (ADR 0091 and a 2026-09-27 merge-gate fixture) that never read its live state. |
-| `required-reviewers-rehearsal` | Private | 5 KB. Four branches. No workflows. A `CODEOWNERS` file. It is a throwaway created for #1816 and marked safe to delete. It proves multi-branch ref equality and that `CODEOWNERS` is inert on CE. The incremental-sync probes (branch and tag create, move and delete) write only here; they need its default branch and a second branch at a different commit. If it has been deleted by rehearsal time, the rehearsal stops until the owner names a replacement and this record and the plan are amended. |
+| `agile-ai-manifesto` | Public | 85 KB in 29 files. Four branches: `main` and three Renovate branches. No tags. One workflow (`ci.yml`), and Actions is on. No packages, releases, repository Actions secrets, environments, webhooks or LFS anywhere in its history. Its open issue and pull requests stay on GitHub (§4). Other repositories' documentation and fixtures refer to its website and consent integration, not to its Git data. It proves the minimal path and the visibility rule: a public GitHub repository becomes a *private* GitLab project. Its website deploys from GitHub through Cloudflare. The rehearsal never changes the repository, and it proves no integration follows the mirror. Renovate is held on it for the window (rehearsal plan §0). |
+| `required-reviewers-rehearsal` | Private | 5 KB in 4 files. Four branches; `t5-readme` points at a different commit from `main`. No tags or workflows, and no packages, releases, repository Actions secrets, environments, webhooks or LFS. A `CODEOWNERS` file. It is a throwaway created for #1816 and marked safe to delete. Nothing outside this record and the plan refers to it. It proves multi-branch ref equality and that `CODEOWNERS` is inert on CE. The incremental-sync probes (branch and tag create, move and delete) write only here; they need its default branch and a second branch at a different commit, which the §8.2 probe block checks before its first write (rehearsal plan §8.2). If it has been deleted by rehearsal time, the rehearsal stops until the owner names a replacement and this record and the plan are amended. |
+| `scrm-schema` | Private | 20 KB in 12 files: YAML mappings, their documentation and two Python scripts. One branch and three commits. No tags, workflows, environments, releases, repository Actions secrets, webhooks or LFS, and no linked package. An organization-wide code search finds no repository or workflow that refers to it. It proves a second private repository with no CI surface. |
+
+The facts above were read with `gh` and a full fetch on 2026-11-30, and every wave's
+preflight reads them again. None of the three has a tag, so wave 0 does not prove that
+an existing annotated or signed tag object keeps its exact bytes. The receipt records
+that gap, and wave 1 proves it on a signed annotated tag object before it reaches
+`mirrored`. The CI-leg repository (rehearsal plan §9) is chosen from this set by a later
+amendment.
 
 Not chosen:
 
+- `demo-repository`, the original third candidate. By 2026-11-30 it had 6 environments
+  and 2 releases, which make it wave 2 by rule, plus 23 tags, 23 branches, 15 registered
+  workflows (10 workflow files on its default branch) and the snapshot-handoff custom
+  properties of an active fixture. Preflight would stop on it (ARB Q1-B).
+- `video-generation` is the owner-approved alternate for a wave 0 slot. It may replace
+  one only after a secret scan of its `.env.example` and history.
 - `verjson-tsconfig` is small, but it is a published npm package that Node repositories
   depend on.
 - The `verjson-*-template` repositories validate with `secrets.SUBMODULES_TOKEN`.
@@ -373,8 +387,8 @@ by measured archive sizes after wave 1.
 
 **Rehearsal residue.** Teardown does not purge backups. Backups taken while wave 0 exists
 keep those projects for up to 400 days under `monthly/`. That is acceptable because the
-wave 0 repositories are low-sensitivity: one is public, one is a demo, and one is a
-throwaway. It is one more reason they were chosen.
+wave 0 repositories are low-sensitivity: one is public, one is a throwaway, and one is
+a small schema-mapping repository that nothing depends on. It is one more reason they were chosen.
 
 **Restore.** A GitLab restore brings the mirrors back as of the run. The worker then
 fast-forwards them from GitHub. Two additions to ADR 0256 §6's drill checks:
@@ -407,11 +421,15 @@ cycle. The lag alert excludes the window.
 - [ ] Approve running wave 0 under the rehearsal plan after ARB review. That covers the
       rehearsal group, the mirror service account, the deploy keys and the probe writes
       in `required-reviewers-rehearsal`.
-- [ ] Decide whether to enable Actions on `demo-repository` for the CI leg's comparison
-      window. Actions is off by owner directive (#1869).
+- [ ] Choose the CI-leg repository from the wave 0 set by amendment, and decide whether
+      Actions is enabled on it for the CI leg's comparison window (#1869).
 - [ ] Accept or reject #208's isolation evidence once it is posted.
 - [ ] Create the read-only GitHub App and approve its key custody on the host. This is
       needed before wave 1.
+- [ ] Ratify, before wave 1, the wave 0 exit condition: a refs-only `PARTIAL` receipt with
+      verified teardown (amendment 2026-11-30).
+- [ ] Before `unrwly`'s production wave, record on #1264 whether its empty GitLab project
+      is kept or deleted (amendment 2026-11-30).
 - [ ] Decide the production group's visibility. The recommendation is private.
 - [ ] Decide what happens to the empty repositories, and whether any outside
       collaborator gets GitLab access.
@@ -423,6 +441,8 @@ cycle. The lag alert excludes the window.
   mocked contract tests;
 - the GitLab caller generator in `verjson-ci` (verjson-ci#30);
 - the worker deployment in the `verjson-cli` generator;
+- the mirror kit's single-atomic-push contract, tested against a disposable Git
+  destination, before wave 1 (amendment 2026-11-30);
 - the drill additions in ADR 0256's runbook.
 
 ## Consequences
@@ -463,3 +483,85 @@ cycle. The lag alert excludes the window.
   repositories pay for minutes, and a public host repository would publish logs about
   private repositories. Running it on the host keeps the GitHub credential scoped to what
   GitLab already holds.
+
+## Amendment (2026-11-30, #1264) — mandatory corrections before the wave 0 rehearsal
+
+An ARB reviewed this record and the rehearsal plan on 2026-11-30 at
+`ce7cbf30c57e7734fb4df3aa410370ab8f917dd5`. It approved running plan sections 0 to 8,
+11 and 12, but only after one reviewed amendment, merged and pinned as the runbook
+commit, carries the corrections below. The decision record, with every member's vote and
+the retained dissent, is posted on
+[#1264](https://github.com/verJSON/.github/issues/1264#issuecomment-7287315130).
+
+- **Board:** slate digest
+  `911c101f02d112fb0d32cba6e2b3a782bc60d3669fbadd4800314f11574130d0` (ledger schema v3,
+  unanimous rule), approved at revision 3 of 3.
+- **Caveat:** only one verified model (claude-opus-5-5) counted. The approval therefore
+  establishes no multi-model independence. Three unverified members voted as advisers,
+  and their dissent stands in the decision record.
+- **Authority:** board consensus is advisory. The owner's
+  [go-ahead](https://github.com/verJSON/.github/issues/1264#issuecomment-7289239804)
+  approves the rehearsal once this amendment merges.
+
+**Corrections made here.** Each line names the ARB finding.
+
+- **Q1-B, Q2-A. The wave 0 set.** `demo-repository` had become wave 2 by rule and an
+  active fixture, and §2.2 would have stopped on it. Wave 0 is now `agile-ai-manifesto`,
+  `required-reviewers-rehearsal` and `scrm-schema`. §3's rows were re-read with `gh` and
+  a full fetch on 2026-11-30, including the stale `agile-ai-manifesto` row. A suite keeps
+  this table and the plan's `REPOS` equal. The CI-leg repository is left to a later
+  amendment, and plan §9 stops until one is named. None of the three has a tag, so the
+  receipt records the tag coverage gap and wave 1 owes the signed-tag proof.
+- **Q1-C. Hosted evidence.** Every `scripts/gitlab-wave0*.test.sh` suite is registered in
+  the `docs` group of `scripts/actions-ci-groups.tsv`. A guard suite fails when one is
+  not. The suites extract their functions from the runbook; the extraction comment the
+  board meant is at `scripts/gitlab-wave0-mfa.test.sh:5`, not `:2`. The group must pass in
+  a hosted run on the exact commit pinned for execution.
+- **Q1-D. Preflight.** §2.2 stops on any release, any linked package, any listing it
+  cannot read completely, and any LFS use in history reachable from a branch or tag. The
+  sync re-checks newly fetched objects for LFS before every push.
+- **Q1-E. Robustness.**
+  - (a) §5 creates the service account and deploy keys under create receipts. The
+    service account's name carries the run's identity, and each key is bound to its
+    exact fingerprint and project.
+  - (b) Plan §0 requires Renovate to be held on the three repositories for the window,
+    with the hold recorded on #1264. Verify compares both forges with the ref map that
+    the matching sync recorded.
+  - (c) §4 reads pages, releases and environments back as disabled.
+- **Q1-F. Atomic sync.** Each rehearsal sync is one atomic destination push. A suite
+  proves that a refused tag leaves every destination ref unchanged, against a real
+  disposable bare repository rather than a mock.
+- **Q5-A, with an owner-accepted deviation.** For later waves, the plan's default GitLab
+  credential is exactly one token at a time for a named non-`root` administrator with
+  two-factor authentication: `read_api` for plan §0 to §2, then `api` through teardown,
+  each expiring by the day after the window and revoked after use. For wave 0, the owner
+  accepted the residual risk of the existing all-scope `root` token (expiry 2026-12-30)
+  instead. The plan records that token's ID at §2.1 and refuses any other credential at
+  the start of every block that writes to GitLab. It revokes the token last, counts it revoked only on an HTTP 401, and records the
+  result in the receipt.
+- **Q3-A. Out-of-plan instance state.** Before the go-ahead takes effect, the private
+  operational record lists:
+  - the empty `unrwly` project that was created in the production group before any wave
+    gate, a departure from this record's wave order;
+  - another administrator's personal test project;
+  - an active non-administrator user without two-factor authentication;
+  - the stale `verjson-ci` and `verjson-git-runners` copies, with their runners and
+    credentials.
+
+  This record and the plan name none of their identifiers.
+
+**Left open by this amendment.**
+
+- The owner ratifies the wave 0 exit condition before wave 1. §3 gates wave 1 on the
+  "Wave 0 receipt", while §7 starts a wave only after the previous one reaches
+  `mirrored`. Wave 0 can produce only a refs-only `PARTIAL` receipt with verified
+  teardown.
+- The `verjson-ci` mirror kit carries the same single-atomic-push contract, tested
+  against a disposable destination, before wave 1.
+- Both stale GitLab copies show a successful pipeline dated 2026-11-06, after the
+  2026-11-05 restore that the context above says no CI job followed. Its actor and
+  runner are unverified. The context is corrected only once those records are verified.
+- `unrwly`'s production wave adopts the existing project only if it is still empty and
+  its settings match the wave readback. Otherwise that wave stops.
+- The sweep-cost question (ARB Q4-A, #2323) is independent of this migration and is not
+  part of this amendment.

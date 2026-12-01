@@ -19,6 +19,7 @@ GL_GROUP_MARKER='fixture marker'
 REPOS=demo
 pid() { cat "$WORK/$1.project.id"; }
 rehearsal_group() { echo '{"id":4}'; }
+operator_token_ok() { [[ ${scenario-} != other-credential ]]; }
 gl() {
   case "$*" in
     '-X POST groups '*)
@@ -36,7 +37,14 @@ gl() {
         echo '{"id":7,"path_with_namespace":"rehearsal/demo","namespace":{"id":4},"visibility":"private","description":"One-way mirror of GitHub verJSON/demo. ADR 0258 wave 0. Read-only."}'
       fi ;;
     groups/4) echo '{"id":4,"full_path":"rehearsal","visibility":"private","description":"fixture marker"}' ;;
-    projects/7) echo '{"id":7,"path_with_namespace":"rehearsal/demo","namespace":{"id":4},"description":"One-way mirror of GitHub verJSON/demo. ADR 0258 wave 0. Read-only.","visibility":"private","lfs_enabled":false,"shared_runners_enabled":false,"issues_access_level":"disabled","merge_requests_access_level":"disabled","wiki_access_level":"disabled","snippets_access_level":"disabled","builds_access_level":"disabled","container_registry_access_level":"disabled","package_registry_access_level":"disabled"}' ;;
+    projects/7)
+      pages=disabled environments=disabled releases=disabled
+      case $scenario in
+        pages-enabled) pages=enabled ;;
+        environments-enabled) environments=enabled ;;
+        releases-enabled) releases=enabled ;;
+      esac
+      echo '{"id":7,"path_with_namespace":"rehearsal/demo","namespace":{"id":4},"description":"One-way mirror of GitHub verJSON/demo. ADR 0258 wave 0. Read-only.","visibility":"private","lfs_enabled":false,"shared_runners_enabled":false,"issues_access_level":"disabled","merge_requests_access_level":"disabled","wiki_access_level":"disabled","snippets_access_level":"disabled","builds_access_level":"disabled","container_registry_access_level":"disabled","package_registry_access_level":"disabled","pages_access_level":"'"$pages"'","environments_access_level":"'"$environments"'","releases_access_level":"'"$releases"'"}' ;;
     projects/7/hooks) echo '[]' ;;
     *) return 1 ;;
   esac
@@ -79,5 +87,29 @@ for scenario in interrupted multiple-responses preexisting group-ok wrong-projec
       if output=$(bash "$scratch/fake" "$work" "$scenario" "$section" 2>&1); then exit 1; fi
       [[ $output == STOP:*'existing or unwritable create receipt'* && $(wc -l < "$work/writes") == 1 ]] ;;
   esac
+done
+for scenario in pages-enabled environments-enabled releases-enabled; do
+  work=$scratch/$scenario
+  mkdir "$work"
+  printf '[]\n' > "$work/pre-groups.json"
+  printf '[]\n' > "$work/pre-projects.json"
+  cp "$scratch"/section-4 "$work/"
+  if output=$(bash "$scratch/fake" "$work" "$scenario" 4 2>&1); then
+    echo "A project with $scenario passed the §4 readback" >&2
+    exit 1
+  fi
+  [[ $output == 'STOP: demo settings did not read back as requested' ]]
+done
+for section in 3 4; do
+  work=$scratch/other-credential-$section
+  mkdir "$work"
+  printf '[]\n' > "$work/pre-groups.json"
+  printf '[]\n' > "$work/pre-projects.json"
+  cp "$scratch/section-$section" "$work/"
+  if output=$(bash "$scratch/fake" "$work" other-credential "$section" 2>&1); then
+    echo "§$section ran on an unapproved GitLab credential" >&2
+    exit 1
+  fi
+  [[ $output == 'STOP: the GitLab credential is not the one §0 approved' && ! -e $work/writes ]]
 done
 printf 'Wave 0 create receipt tests passed\n'
