@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0370](0370-unrwly-470-host-secrets-arb/README.md) | 2026-12-02 | Archive the UNRWLY host-secrets source board |
 | [0369](0369-dotgithub-2345-corrected-source-arb/README.md) | 2026-12-02 | Archive the corrected merge-admission source board |
 | [0368](0368-cli-447-integration-equivalence-arb/README.md) | 2026-12-02 | Archive the CLI snapshot integration-equivalence board |
 | [0367](0367-cli-447-snapshot-source-arb/README.md) | 2026-12-02 | Archive the CLI snapshot source-fix board |
