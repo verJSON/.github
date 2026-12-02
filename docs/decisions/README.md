@@ -12,6 +12,9 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0350](0350-cloud-638-preview-stream-arb/README.md) | 2026-12-02 | Archive the CLI-cloud preview event-stream board |
+| [0349](0349-cli-446-seal-token-lifecycle-arb/README.md) | 2026-12-02 | Archive the CLI seal-token lifecycle board |
+| [0348](0348-ci-360-origin-adapter-arb/README.md) | 2026-12-02 | Archive the CI registration-adapter origin board |
 | [0347](0347-xops-37-container-contract-arb/README.md) | 2026-12-02 | Archive the xops container contract board |
 | [0346](0346-xops-35-host-render-stderr-arb/README.md) | 2026-12-02 | Archive the xops host-render stderr board |
 | [0345](0345-secrets-host-migration-u464-x33-arb/README.md) | 2026-12-01 | Archive the secrets host migration board (unrwly#464, extreme-operations-dot-ai#33) |
