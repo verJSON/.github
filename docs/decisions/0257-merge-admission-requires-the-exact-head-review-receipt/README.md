@@ -348,6 +348,22 @@ readable provided rule and change-time fields before Gate W can interpret it.
 Legitimate omitted fields, undated strings and changed rules retain the existing
 policy outcomes. Unreadable consumed rules evidence leaves admission unanswered
 under ADR 0260. No sweep setting changes.
+
+### 2026-12-02 amendment — Keep numeric rules evidence exact
+
+The raw rules validator accepts consumed numeric IDs only within the safe
+integer range from `-9007199254740991` through `9007199254740991`. At that
+boundary, jq can use binary64 numbers without collapsing two accepted IDs into
+one. The check covers required-check integration IDs, workflow ruleset IDs,
+ruleset detail IDs, and workflow repository IDs in both reads. It compares raw
+numeric values before any of those IDs is used in a metadata request or
+comparison. Existing schema rules still decide which fields may be omitted or
+null.
+
+The Gate W fixture at PR #2345 reproduced an adjacent-ID metadata lookup that
+matched the wrong ruleset. The regression requires an evaluation fault before
+the lookup and exercises a successful lookup at the largest safe ID. Gate A
+also exercises inputs immediately outside each end of the range.
 The Gate R suite reproduces the raw-NUL false admission and malformed-type
 refusals, then requires fault exit `1` for both review endpoints while retaining
 refusal exit `6` for schema-permitted nulls and withdrawn content.

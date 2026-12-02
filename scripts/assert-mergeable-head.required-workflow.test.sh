@@ -43,6 +43,7 @@ case "$args" in
   *"pr view "*"--json headRefOid,baseRefName"*) printf '%s\n' "$PR_JSON_FIXTURE" ;;
   *"/rules/branches/"*) printf '%s\n' "$RULES_FIXTURE" ;;
   *"/rulesets/"*)
+    printf '%s\n' "$args" >>"$RULESET_REQUEST_LOG"
     [ "${FAIL_RULESET:-0}" -eq 0 ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
     printf '%s\n' "$RULESET_FIXTURE" ;;
   *"/check-runs?per_page"*) printf '%s\n' "$CHECK_RUNS_FIXTURE" ;;
@@ -165,6 +166,8 @@ default_runs="$(wf_runs "$(required_run 41703191233 701 198 2026-11-03T19:25:55Z
 reset_env() {
   rm -f "$JOBS_DIR"/*.json
   unset FAIL_RULESET
+  export RULESET_REQUEST_LOG="$tmp/ruleset-requests"
+  : >"$RULESET_REQUEST_LOG"
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"}}"
   export RULES_FIXTURE="$default_rules"
   export RULESET_FIXTURE="$default_ruleset"
@@ -563,6 +566,55 @@ expect "a ruleset read that no longer carries the branch rule's required workflo
 expect_no_rearm "a changed refusal never advises a re-arm" changed
 
 # --- a workflows rule Gate W cannot read ------------------------------------------
+reset_env
+CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" 9007199254740993)]"
+RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" 9007199254740992)"
+run
+expect "a branch ruleset ID that rounds to an adjacent ID leaves Gate W unevaluated" 1 \
+  "a workflow ruleset or repository ID is not an integer within jq's safe range"
+if [ -s "$RULESET_REQUEST_LOG" ]; then
+  fail "an unsafe branch ruleset ID must not cause a metadata request ($(cat "$RULESET_REQUEST_LOG"))"
+else
+  pass "an unsafe branch ruleset ID never causes a metadata request"
+fi
+
+reset_env
+RULES_FIXTURE="${default_rules/1269388380/-9007199254740992}"
+run
+expect "an unsafe branch workflow repository ID leaves Gate W unevaluated" 1 \
+  "a workflow ruleset or repository ID is not an integer within jq's safe range"
+if [ -s "$RULESET_REQUEST_LOG" ]; then
+  fail "an unsafe branch workflow repository ID must not cause a metadata request ($(cat "$RULESET_REQUEST_LOG"))"
+else
+  pass "an unsafe branch workflow repository ID never causes a metadata request"
+fi
+
+reset_env
+RULESET_FIXTURE="${default_ruleset/1269388380/9007199254740993}"
+run
+expect "an unsafe detail workflow repository ID is an evaluation fault" 1 \
+  "malformed ruleset details: could not validate exact numeric rule IDs"
+if [ "$(cat "$RULESET_REQUEST_LOG")" = "api repos/$REPO/rulesets/$RULESET_ID" ]; then
+  pass "an unsafe detail workflow repository ID is rejected after the exact metadata request"
+else
+  fail "an unsafe detail workflow repository ID must be read at the expected ruleset ($(cat "$RULESET_REQUEST_LOG"))"
+fi
+
+reset_env
+CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" 9007199254740991)]"
+RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" 90071992547409910e-1)"
+run
+expect "the largest safe ruleset ID binds to its exact exponent-form detail ID" 0 "true"
+if [ "$(cat "$RULESET_REQUEST_LOG")" = "api repos/$REPO/rulesets/9007199254740991" ]; then
+  pass "the largest safe ruleset ID is sent without rounding to the metadata endpoint"
+else
+  fail "the largest safe ruleset ID must be sent exactly ($(cat "$RULESET_REQUEST_LOG"))"
+fi
+
 for key in ruleset_id repository_id; do
   reset_env
   value="$RULESET_ID"

@@ -441,6 +441,15 @@ RULES_FIXTURE="${rules_bound//integration_id\":$APP_ID/integration_id\":$APP_ID.
 run
 expect "a required-check integration ID that only rounds to the App ID leaves Gate A unevaluated" 1 "malformed branch rule"
 
+for unsafe_id in 9007199254740992 -9007199254740992; do
+  reset_env
+  RULES_FIXTURE="${rules_bound//integration_id\":$APP_ID/integration_id\":$unsafe_id}"
+  CHECK_RUNS_FIXTURE="${CHECK_RUNS_FIXTURE//\"id\":$APP_ID/\"id\":$unsafe_id}"
+  run
+  expect "a required-check integration ID $unsafe_id outside jq's safe range leaves Gate A unevaluated" 1 \
+    "a required-check integration ID is not an integer within jq's safe range"
+done
+
 for constant in NaN Infinity -Infinity; do
   reset_env
   RULES_FIXTURE="${rules_bound//integration_id\":$APP_ID/integration_id\":$constant}"

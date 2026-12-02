@@ -734,14 +734,17 @@ rules_err="$scratch/rules.err"
 # here still fails closed below (an empty segment cannot read a ruleset).
 base_ref_path="$(jq -rn --arg r "$base_ref" '$r | @uri')"
 readonly base_ref_path
-# Check consumed rule identities from their numeric tokens before jq can
-# round them. Keep shape, optional-field, and other value checks in jq below.
+# Check raw numeric tokens before using jq-normalized rule identities.
+# Keep shape, optional-field, and other value checks in jq below.
 check_rule_ids() { # raw-file [expected-ruleset-id]
   python3 - "$@" <<'PY'
 import json
 import re
 import sys
 from decimal import Decimal, DecimalException
+
+# Adjacent IDs must stay distinct when jq represents numbers as binary64.
+MAX_SAFE_INTEGER = 2**53 - 1
 
 class NumberToken(str):
     pass
@@ -751,7 +754,8 @@ def integer_id(value, expected=None):
         return True  # The jq schema owns missing and nonnumeric fields.
     try:
         number = Decimal(value)
-        return (number.is_finite() and number == number.to_integral_value()
+        return (number.is_finite() and -MAX_SAFE_INTEGER <= number <= MAX_SAFE_INTEGER
+                and number == number.to_integral_value()
                 and (expected is None or number == expected))
     except DecimalException:
         return False
@@ -822,8 +826,8 @@ fi
 check_rule_ids "$rules_raw" 2>/dev/null
 case $? in
   0) ;;
-  3) fault 1 "Gate A found a malformed branch rule for $repo@$base_ref: a required-check integration ID is not an integer" ;;
-  4) fault 1 "Gate W: the workflows rules of $base_ref carry a rule it cannot read, so required workflows for $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')" ;;
+  3) fault 1 "Gate A found a malformed branch rule for $repo@$base_ref: a required-check integration ID is not an integer within jq's safe range" ;;
+  4) fault 1 "Gate W: the workflows rules of $base_ref carry a rule it cannot read: a workflow ruleset or repository ID is not an integer within jq's safe range. Required workflows for $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')" ;;
   *) fault 1 "could not validate exact numeric branch-rule IDs for $repo@$base_ref" ;;
 esac
 required="$scratch/required.json"
@@ -995,7 +999,7 @@ while IFS= read -r ruleset_id; do
   gh api "repos/$repo/rulesets/$ruleset_id" </dev/null >"$ruleset_raw" \
     || permission_fault "Gate W failed to read ruleset $ruleset_id of $repo, which dates its workflows rule" "Metadata" "contents"
   check_rule_ids "$ruleset_raw" "$ruleset_id" 2>/dev/null \
-    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset or carries malformed ruleset details, so it cannot date the workflows rule"
+    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset or carries malformed ruleset details: could not validate exact numeric rule IDs, so it cannot date the workflows rule"
   jq -cs --slurpfile acc "$rulesets" --arg id "$ruleset_id" "$required_workflow_shape"'
     def rule:
       type == "object" and (.type | type == "string" and length > 0)
