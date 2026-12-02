@@ -862,10 +862,13 @@ required_workflow_shape='
     and (.parameters.workflows | type == "array" and all(.[]; workflow_entry));
 '
 required_workflows="$scratch/required-workflows.json"
+# Compute the validated ruleset ID once for the URL and inventory key, since
+# jq can preserve decimal or exponent spellings when emitting a raw number.
 jq -ce "$required_workflow_shape"'
   [ .[] | select(.type == "workflows") ]
   | if all(.[]; (.ruleset_id | integer and . >= 1) and workflow_parameters)
-    then [ .[] | .ruleset_id as $ruleset | .parameters.workflows[] | { ruleset_id: $ruleset, path: .path, entry: . } ]
+    then [ .[] | (.ruleset_id | floor) as $ruleset
+      | .parameters.workflows[] | { ruleset_id: $ruleset, path: .path, entry: . } ]
     else false end
 ' <<<"$rules_json" >"$required_workflows" \
   || fault 1 "Gate W: the workflows rules of $base_ref carry a rule it cannot read, so the required workflows of $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')"

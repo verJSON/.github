@@ -44,6 +44,10 @@ case "$args" in
   *"/rules/branches/"*) printf '%s\n' "$RULES_FIXTURE" ;;
   *"/rulesets/"*)
     printf '%s\n' "$args" >>"$RULESET_REQUEST_LOG"
+    if [ -n "${EXPECTED_RULESET_REQUEST:-}" ] && [ "$args" != "$EXPECTED_RULESET_REQUEST" ]; then
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+    fi
     [ "${FAIL_RULESET:-0}" -eq 0 ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
     printf '%s\n' "$RULESET_FIXTURE" ;;
   *"/check-runs?per_page"*) printf '%s\n' "$CHECK_RUNS_FIXTURE" ;;
@@ -165,7 +169,7 @@ default_check_runs="$(check_runs "$(check_run 1 'CI / test' success 500),$local_
 default_runs="$(wf_runs "$(required_run 41703191233 701 198 2026-11-03T19:25:55Z cancelled),$(local_run 41703192236 702 113 2026-11-03T19:25:55Z success)")"
 reset_env() {
   rm -f "$JOBS_DIR"/*.json
-  unset FAIL_RULESET
+  unset FAIL_RULESET EXPECTED_RULESET_REQUEST
   export RULESET_REQUEST_LOG="$tmp/ruleset-requests"
   : >"$RULESET_REQUEST_LOG"
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"}}"
@@ -602,18 +606,31 @@ else
   fail "an unsafe detail workflow repository ID must be read at the expected ruleset ($(cat "$RULESET_REQUEST_LOG"))"
 fi
 
-reset_env
-CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
-RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
-RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" 9007199254740991)]"
-RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" 90071992547409910e-1)"
-run
-expect "the largest safe ruleset ID binds to its exact exponent-form detail ID" 0 "true"
-if [ "$(cat "$RULESET_REQUEST_LOG")" = "api repos/$REPO/rulesets/9007199254740991" ]; then
-  pass "the largest safe ruleset ID is sent without rounding to the metadata endpoint"
-else
-  fail "the largest safe ruleset ID must be sent exactly ($(cat "$RULESET_REQUEST_LOG"))"
-fi
+# Exercise alternate spellings on each side of the metadata read independently.
+while read -r identity branch_id detail_id; do
+  reset_env
+  CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+  RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+  RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" "$branch_id")]"
+  RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" "$detail_id")"
+  export EXPECTED_RULESET_REQUEST="api repos/$REPO/rulesets/$identity"
+  run
+  request="$(cat "$RULESET_REQUEST_LOG")"
+  if [ "$RC" -eq 0 ] && [ "$OUT" = true ] && [ "$request" = "$EXPECTED_RULESET_REQUEST" ]; then
+    pass "branch ruleset ID $branch_id and detail ID $detail_id bind through the exact metadata request"
+  else
+    fail "branch ruleset ID $branch_id and detail ID $detail_id failed exact metadata binding (expected $EXPECTED_RULESET_REQUEST, got $request, rc=$RC, output: $OUT)"
+  fi
+done <<IDS
+$RULESET_ID $RULESET_ID.0 $RULESET_ID
+$RULESET_ID ${RULESET_ID}0e-1 $RULESET_ID
+$RULESET_ID $RULESET_ID $RULESET_ID.0
+$RULESET_ID $RULESET_ID ${RULESET_ID}0e-1
+9007199254740991 9007199254740991.0 9007199254740991
+9007199254740991 90071992547409910e-1 9007199254740991
+9007199254740991 9007199254740991 9007199254740991.0
+9007199254740991 9007199254740991 90071992547409910e-1
+IDS
 
 for key in ruleset_id repository_id; do
   reset_env

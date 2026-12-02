@@ -364,6 +364,19 @@ The Gate W fixture at PR #2345 reproduced an adjacent-ID metadata lookup that
 matched the wrong ruleset. The regression requires an evaluation fault before
 the lookup and exercises a successful lookup at the largest safe ID. Gate A
 also exercises inputs immediately outside each end of the range.
+
+### 2026-12-02 amendment — Use a single ruleset ID spelling
+
+jq 1.7.1 can preserve a decimal or exponent spelling of an integral JSON
+number. A ruleset request and its detail inventory key both need the same
+decimal digits. Gate W computes the integer representation once, after the
+raw safe-integer and workflow shape checks, and uses it in both places. The
+detail ID must still equal the requested ID numerically.
+
+The Gate W fixture serves details only at the exact digit-only request. It
+exercises decimal and exponent spellings separately in the branch rule and
+detail response, using an ordinary ID and the largest safe ID on jq 1.6 and
+1.7.1.
 The Gate R suite reproduces the raw-NUL false admission and malformed-type
 refusals, then requires fault exit `1` for both review endpoints while retaining
 refusal exit `6` for schema-permitted nulls and withdrawn content.
