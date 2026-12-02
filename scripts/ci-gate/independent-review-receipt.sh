@@ -18,23 +18,30 @@
 # and collaborator permission (GH_TOKEN).
 set -euo pipefail
 
-evaluation_fault() {
-  # Isolate the write so even SIGPIPE cannot replace the evaluation fault.
+report_error() {
+  # Isolate the diagnostic so SIGPIPE cannot replace the caller's status.
   (printf '::error::%s\n' "$1" >&"${2:-1}") || true
+}
+
+evaluation_fault() {
+  report_error "$@"
   exit 3
 }
 
-[ "$#" -eq 4 ] || { echo "usage: $0 <owner/repo> <pr-number> <40-hex-head> <result-file>" >&2; exit 2; }
+[ "$#" -eq 4 ] || {
+  (printf 'usage: %s <owner/repo> <pr-number> <40-hex-head> <result-file>\n' "$0" >&2) || true
+  exit 2
+}
 TARGET_REPO="$1"
 PR_NUMBER="$2"
 EXPECTED_HEAD_SHA="$3"
 result_file="$4"
 [[ "$TARGET_REPO" =~ ^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+/[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-]+$ ]] \
-  || { echo "::error::target repository identity is malformed"; exit 2; }
+  || { report_error "target repository identity is malformed"; exit 2; }
 [[ "$PR_NUMBER" =~ ^[123456789][0123456789]{0,14}$ ]] \
-  || { echo "::error::pull request number is malformed"; exit 2; }
+  || { report_error "pull request number is malformed"; exit 2; }
 [[ "$EXPECTED_HEAD_SHA" =~ ^[0123456789abcdef]{40}$ ]] \
-  || { echo "::error::expected head SHA is malformed"; exit 2; }
+  || { report_error "expected head SHA is malformed"; exit 2; }
 
 marker="<!-- independent-review:v1 pr:${PR_NUMBER} head:${EXPECTED_HEAD_SHA} verdict:approved -->"
 
@@ -73,7 +80,7 @@ select_privileged_candidate() {
     [ "$attempts" -le "$MAX_CANDIDATE_LOOKUPS" ] || return 1
     role="$(gh api "repos/$TARGET_REPO/collaborators/$clogin/permission" \
       --jq '.role_name // ""')" || {
-      echo "::error::could not read the repository permission of $clogin on $TARGET_REPO" >&2
+      report_error "could not read the repository permission of $clogin on $TARGET_REPO" 2
       return 3
     }
     case "$role" in
@@ -107,9 +114,14 @@ live_review_file="$(mktemp)" || exit 3
 trap 'rm -f "$live_review_file" || (echo "::error::could not remove temporary independent-review response" >&2) || true' EXIT
 gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$review_id" >"$live_review_file" 2>/dev/null \
   || evaluation_fault "could not re-fetch independent-review verdict $review_id"
-# Decode strictly before Bash or jq can discard raw NUL bytes.
+# Validate the exact numeric ID before Bash or jq can normalize the response.
 live_review="$(python3 -c '
 import json, sys
+from decimal import Decimal
+
+class FloatToken(str):
+    pass
+
 def unique_members(pairs):
     result = {}
     for key, value in pairs:
@@ -118,9 +130,21 @@ def unique_members(pairs):
         result[key] = value
     return result
 with open(sys.argv[1], "rb") as response:
-    review = json.loads(response.read().decode("utf-8"), object_pairs_hook=unique_members)
-print(json.dumps(review, allow_nan=False))
-' "$live_review_file" 2>/dev/null)" \
+    body = response.read().decode("utf-8")
+review = json.loads(body, object_pairs_hook=unique_members, parse_float=FloatToken)
+review_id = review.get("id") if isinstance(review, dict) else None
+if isinstance(review_id, FloatToken):
+    review_id = Decimal(review_id)
+elif type(review_id) is not int:
+    raise ValueError("expected a numeric review id")
+expected_id = Decimal(sys.argv[2])
+if (not expected_id.is_finite() or expected_id != expected_id.to_integral_value()
+        or review_id != expected_id):
+    raise ValueError("expected the requested integer review id")
+# Keep the existing normalization and finite-number checks for the other fields.
+del review
+print(json.dumps(json.loads(body), allow_nan=False))
+' "$live_review_file" "$review_id" 2>/dev/null)" \
   || evaluation_fault "independent-review verdict $review_id returned a malformed response"
 receipt_matches="$(jq -r --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SHA" \
   --arg login "$reviewer" --arg marker "$marker" '

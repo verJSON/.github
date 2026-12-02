@@ -436,6 +436,24 @@ for mutation in '. + [null]' '.[0].parameters = null' \
   expect "malformed required-check inventory $mutation leaves Gate A unevaluated" 1 "malformed branch rule"
 done
 
+reset_env
+RULES_FIXTURE="${rules_bound//integration_id\":$APP_ID/integration_id\":$APP_ID.0000000000001}"
+run
+expect "a required-check integration ID that only rounds to the App ID leaves Gate A unevaluated" 1 "malformed branch rule"
+
+for constant in NaN Infinity -Infinity; do
+  reset_env
+  RULES_FIXTURE="${rules_bound//integration_id\":$APP_ID/integration_id\":$constant}"
+  CHECK_RUNS_FIXTURE="${CHECK_RUNS_FIXTURE//\"id\":$APP_ID/\"id\":7}"
+  run
+  expect "a nonfinite required-check integration ID $constant leaves Gate A unevaluated" 1 "malformed branch rule"
+done
+
+reset_env
+RULES_FIXTURE="${rules_bound//integration_id\":$APP_ID/integration_id\":$APP_ID.0}"
+run
+expect_true "an exact integral decimal integration ID still binds the required check to its App"
+
 for body in '[{"type":"required_status_checks"}]' \
             "$(jq -c '. + [{type:"required_status_checks"}]' <<<"$rules_bound")"; do
   reset_env

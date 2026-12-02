@@ -734,7 +734,71 @@ rules_err="$scratch/rules.err"
 # here still fails closed below (an empty segment cannot read a ruleset).
 base_ref_path="$(jq -rn --arg r "$base_ref" '$r | @uri')"
 readonly base_ref_path
-rules_json="$(gh api --paginate "repos/$repo/rules/branches/$base_ref_path" </dev/null 2>"$rules_err" | jq -cs '
+# Check consumed rule identities from their numeric tokens before jq can
+# round them. Keep shape, optional-field, and other value checks in jq below.
+check_rule_ids() { # raw-file [expected-ruleset-id]
+  python3 - "$@" <<'PY'
+import json
+import re
+import sys
+from decimal import Decimal, DecimalException
+
+class NumberToken(str):
+    pass
+
+def integer_id(value, expected=None):
+    if not isinstance(value, NumberToken):
+        return True  # The jq schema owns missing and nonnumeric fields.
+    try:
+        number = Decimal(value)
+        return (number.is_finite() and number == number.to_integral_value()
+                and (expected is None or number == expected))
+    except DecimalException:
+        return False
+
+def objects(values):
+    if isinstance(values, list):
+        yield from (value for value in values if isinstance(value, dict))
+
+def entries(rule, name):
+    parameters = rule.get("parameters")
+    if isinstance(parameters, dict):
+        yield from objects(parameters.get(name))
+
+def invalid_workflow_repo(rule):
+    return any(not integer_id(entry.get("repository_id")) for entry in entries(rule, "workflows"))
+
+with open(sys.argv[1], encoding="utf-8") as response:
+    raw = response.read()
+decoder = json.JSONDecoder(parse_int=NumberToken, parse_float=NumberToken, parse_constant=NumberToken)
+whitespace = re.compile(r"[ \t\r\n]*")
+offset = whitespace.match(raw).end()
+while offset < len(raw):
+    page, end = decoder.raw_decode(raw, offset)
+    offset = whitespace.match(raw, end).end()
+    if len(sys.argv) == 3:
+        if isinstance(page, dict) and (
+            not integer_id(page.get("id"), Decimal(sys.argv[2]))
+            or any(rule.get("type") == "workflows" and invalid_workflow_repo(rule)
+                   for rule in objects(page.get("rules")))
+        ):
+            sys.exit(1)
+    else:
+        for rule in objects(page):
+            if rule.get("type") == "required_status_checks" and any(
+                not integer_id(entry.get("integration_id"))
+                for entry in entries(rule, "required_status_checks")
+            ):
+                sys.exit(3)
+            if rule.get("type") == "workflows" and (
+                not integer_id(rule.get("ruleset_id")) or invalid_workflow_repo(rule)
+            ):
+                sys.exit(4)
+PY
+}
+rules_raw="$scratch/rules.raw"
+rules_json="$(gh api --paginate "repos/$repo/rules/branches/$base_ref_path" </dev/null 2>"$rules_err" |
+  tee "$rules_raw" | jq -cs '
   if length > 0 and all(.[]; type == "array") then add else null end')"
 rules_rc=$?
 # Replay unconditionally, not only on failure. Capturing stderr to inspect the status
@@ -755,6 +819,13 @@ fi
 [ "$rules_json" != null ] \
   || fault 1 "$repo@$base_ref returned a rules response that is not a JSON array on each page, so Gate A cannot establish a required set. Re-read repos/$repo/rules/branches/$base_ref_path directly and check for a proxy, a cached error body, or an API change."
 
+check_rule_ids "$rules_raw" 2>/dev/null
+case $? in
+  0) ;;
+  3) fault 1 "Gate A found a malformed branch rule for $repo@$base_ref: a required-check integration ID is not an integer" ;;
+  4) fault 1 "Gate W: the workflows rules of $base_ref carry a rule it cannot read, so required workflows for $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')" ;;
+  *) fault 1 "could not validate exact numeric branch-rule IDs for $repo@$base_ref" ;;
+esac
 required="$scratch/required.json"
 jq -c '
   def check:
@@ -923,6 +994,8 @@ while IFS= read -r ruleset_id; do
   ruleset_raw="$scratch/ruleset-$ruleset_id.json"
   gh api "repos/$repo/rulesets/$ruleset_id" </dev/null >"$ruleset_raw" \
     || permission_fault "Gate W failed to read ruleset $ruleset_id of $repo, which dates its workflows rule" "Metadata" "contents"
+  check_rule_ids "$ruleset_raw" "$ruleset_id" 2>/dev/null \
+    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset or carries malformed ruleset details, so it cannot date the workflows rule"
   jq -cs --slurpfile acc "$rulesets" --arg id "$ruleset_id" "$required_workflow_shape"'
     def rule:
       type == "object" and (.type | type == "string" and length > 0)

@@ -367,6 +367,11 @@ gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$citation_id" >"$live_review
 }
 live_review="$(python3 -c '
 import json, sys
+from decimal import Decimal
+
+class FloatToken(str):
+    pass
+
 def unique_members(pairs):
     result = {}
     for key, value in pairs:
@@ -375,9 +380,21 @@ def unique_members(pairs):
         result[key] = value
     return result
 with open(sys.argv[1], "rb") as response:
-    review = json.loads(response.read().decode("utf-8"), object_pairs_hook=unique_members)
-print(json.dumps(review, allow_nan=False))
-' "$live_review_file" 2>/dev/null)" || {
+    body = response.read().decode("utf-8")
+review = json.loads(body, object_pairs_hook=unique_members, parse_float=FloatToken)
+review_id = review.get("id") if isinstance(review, dict) else None
+if isinstance(review_id, FloatToken):
+    review_id = Decimal(review_id)
+elif type(review_id) is not int:
+    raise ValueError("expected a numeric review id")
+expected_id = Decimal(sys.argv[2])
+if (not expected_id.is_finite() or expected_id != expected_id.to_integral_value()
+        or review_id != expected_id):
+    raise ValueError("expected the requested integer review id")
+# Keep the existing normalization and finite-number checks for the other fields.
+del review
+print(json.dumps(json.loads(body), allow_nan=False))
+' "$live_review_file" "$citation_id" 2>/dev/null)" || {
   echo "::error::arb-consensus citation review $citation_id returned a malformed response"; exit 3;
 }
 citation_matches="$(jq -r --argjson id "$citation_id" --arg head "$EXPECTED_HEAD_SHA" \

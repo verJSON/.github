@@ -563,6 +563,49 @@ expect "a ruleset read that no longer carries the branch rule's required workflo
 expect_no_rearm "a changed refusal never advises a re-arm" changed
 
 # --- a workflows rule Gate W cannot read ------------------------------------------
+for key in ruleset_id repository_id; do
+  reset_env
+  value="$RULESET_ID"
+  [ "$key" != repository_id ] || value=1269388380
+  RULES_FIXTURE="${default_rules//\"$key\":$value/\"$key\":$value.0000000000001}"
+  run
+  expect "a fractional branch workflow $key that rounds to its integer leaves Gate W unevaluated" 1 \
+    "Gate W: the workflows rules of main carry a rule it cannot read"
+done
+for key in id repository_id; do
+  reset_env
+  value="$RULESET_ID"
+  [ "$key" != repository_id ] || value=1269388380
+  RULESET_FIXTURE="${default_ruleset//\"$key\":$value/\"$key\":$value.0000000000001}"
+  run
+  expect "a fractional ruleset detail $key that rounds to its integer leaves Gate W unevaluated" 1 \
+    "malformed ruleset details"
+done
+
+for constant in NaN Infinity -Infinity; do
+  reset_env
+  CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+  RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+  RULES_FIXTURE="${default_rules/1269388380/$constant}"
+  RULESET_FIXTURE="${default_ruleset/1269388380/$constant}"
+  run
+  expect "a nonfinite branch workflow repository ID $constant leaves Gate W unevaluated" 1 \
+    "Gate W: the workflows rules of main carry a rule it cannot read"
+
+  RULES_FIXTURE="$default_rules"
+  run
+  expect "a nonfinite ruleset workflow repository ID $constant leaves Gate W unevaluated" 1 "malformed ruleset details"
+done
+
+reset_env
+CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+RULES_FIXTURE="[${status_rule%\}},\"ignored\":[NaN,Infinity,-Infinity]}]"$'\n'"[$(workflows_rule "[${workflow_entry/1269388380/1269388380.0}]")]"
+RULESET_FIXTURE="${default_ruleset/\"id\":$RULESET_ID/\"id\":$(("$RULESET_ID" * 10))e-1}"
+RULESET_FIXTURE="${RULESET_FIXTURE%\}},\"ignored\":[NaN,Infinity,-Infinity]}"
+run
+expect "integral decimal IDs still bind a workflow across pages when other fields contain ignored constants" 0 "true"
+
 # A shape change in the rule (a renamed key, a missing ruleset id) must not read as a
 # ref with no required workflow: that is the vacuous pass, and it is reserved for a
 # ref whose rules carry no workflows rule at all.

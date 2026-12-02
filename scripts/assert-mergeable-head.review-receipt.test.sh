@@ -238,6 +238,40 @@ expect_typed_refetch() { # review-id review-description valid-review-json
   done
 }
 
+expect_exact_refetch_id() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" number
+  # Inject the raw number without passing it through jq's floating-point parser.
+  for number in "$review_id.0000000000000001" "$((review_id * 10)).000000000000001e-1" \
+    true "\"$review_id\"" 1e9999999999999999999 "$review_id.0e-9999999999999999999"; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(printf '{"id":%s,%s' "$number" "${valid_review#*,}")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a $description with id $number leaves Gate R unevaluated" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+  done
+  for number in "$review_id" "$review_id.0" "$((review_id * 10))e-1"; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(printf '{"id":%s,"extra":{"ratio":1.234567890123456789,"tiny":1e-9999999999999999999},%s' \
+      "$number" "${valid_review#*,}")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    if [ "$RC" -eq 0 ] && [ "$OUT" = true ]; then
+      pass "a $description with exact id $number and arbitrary finite fields passes Gate R"
+    else
+      fail "a $description with exact id $number was rejected (rc=$RC, output: $OUT)"
+    fi
+  done
+  reset_env
+  REVIEWS_FIXTURE="$(jq -c --argjson id "$review_id" \
+    'map(if .id == $id then .id += 0.5 else . end)' <<<"$REVIEWS_FIXTURE")"
+  REVIEW_REFETCH_BODY="$(jq -c '.id += 0.5' <<<"$valid_review")"
+  export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+  run
+  expect "a matching fractional listed and re-fetched $description id leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id.5 returned a malformed response"
+}
+
 expect_cleanup_fault() { # review-id review-description
   reset_env
   mkdir -p "$tmp/cleanup-case"
@@ -312,6 +346,7 @@ done
 
 expect_unreadable_refetch 81 'arb-consensus citation review' "$citation"
 expect_typed_refetch 81 'arb-consensus citation review' "$citation"
+expect_exact_refetch_id 81 'arb-consensus citation review' "$citation"
 expect_cleanup_fault 81 'arb-consensus'
 expect_duplicate_refetch 81 'arb-consensus citation review' "$citation"
 
@@ -911,6 +946,7 @@ expect "an unreadable selected receipt leaves Gate R unevaluated and names the r
 
 expect_unreadable_refetch 82 'independent-review verdict' "$receipt"
 expect_typed_refetch 82 'independent-review verdict' "$receipt"
+expect_exact_refetch_id 82 'independent-review verdict' "$receipt"
 expect_cleanup_fault 82 'independent-review'
 expect_duplicate_refetch 82 'independent-review verdict' "$receipt"
 
@@ -1123,19 +1159,22 @@ if [ "${0##*/}" = independent-review-receipt.sh ]; then
   IFS= read -r ready || exit 90
 fi
 DIAGNOSTIC_PIPE
-reset_env
-mkdir "$tmp/result-pipe" || exit 1
-BASH_ENV="$tmp/diagnostic-pipe-env.sh" python3 - "$receipt_helper" "$REPO" "$PR" "$HEAD_SHA" "$tmp/result-pipe" <<'PY'
+run_with_broken_receipt_diagnostic() { # combined|stderr result-file [verifier arguments]
+  local diagnostic="$1" result_file="$2"
+  shift 2
+  OUT="$(BASH_ENV="$tmp/diagnostic-pipe-env.sh" python3 - "$diagnostic" "$receipt_helper" "$@" "$result_file" <<'PY'
 import subprocess
 import sys
 
+combined = sys.argv[1] == "combined"
 with subprocess.Popen(
-    ["bash", *sys.argv[1:]],
+    ["bash", *sys.argv[2:]],
     stdin=subprocess.PIPE,
-    stdout=subprocess.PIPE,
-    stderr=subprocess.STDOUT,
+    stdout=subprocess.PIPE if combined else None,
+    stderr=subprocess.STDOUT if combined else subprocess.PIPE,
 ) as verifier:
-    verifier.stdout.close()
+    diagnostic = verifier.stdout if combined else verifier.stderr
+    diagnostic.close()
     verifier.stdin.write(b"ready\n")
     verifier.stdin.close()
     try:
@@ -1145,12 +1184,59 @@ with subprocess.Popen(
         raise
 sys.exit(128 - status if status < 0 else status)
 PY
-RC=$?
+)"
+  RC=$?
+}
+
+reset_env
+mkdir "$tmp/result-pipe" || exit 1
+run_with_broken_receipt_diagnostic combined "$tmp/result-pipe" "$REPO" "$PR" "$HEAD_SHA"
 if [ "$RC" -eq 3 ]; then
   pass "a broken diagnostic pipe preserves verifier exit 3 after a result fault"
 else
   fail "a broken diagnostic pipe changed the result fault (rc=$RC)"
 fi
+
+for permission_phase in initial revalidation; do
+  reset_env
+  candidate="$(review 83 CHANGES_REQUESTED "$HEAD_SHA" second-maintainer User 'one more fix')"
+  if [ "$permission_phase" = initial ]; then
+    export REVIEWS_FIXTURE="[$receipt,$candidate]"
+  else
+    export LATEST_REVIEWS_FIXTURE="[$receipt,$candidate]"
+  fi
+  export FAIL_PERMISSION_FOR=second-maintainer
+  permission_result="$tmp/permission-result-$permission_phase"
+  run_with_broken_receipt_diagnostic stderr "$permission_result" "$REPO" "$PR" "$HEAD_SHA"
+  if [ "$RC" -eq 3 ] && [ -z "$OUT" ] && [ ! -e "$permission_result" ] \
+    && grep -qF "/collaborators/second-maintainer/permission" "$CALLS"; then
+    pass "a broken stderr preserves the $permission_phase permission lookup fault"
+  else
+    fail "a broken stderr changed the $permission_phase permission lookup fault (rc=$RC, output: $OUT)"
+  fi
+done
+
+# Malformed arguments are usage failures even when their diagnostic cannot be written.
+for malformed in count repository pr head; do
+  reset_env
+  usage_args=("$REPO" "$PR" "$HEAD_SHA" "$tmp/usage-result")
+  case "$malformed" in
+    count) usage_args=(); reason='usage:' ;;
+    repository) usage_args[0]=invalid; reason='target repository identity is malformed' ;;
+    pr) usage_args[1]=invalid; reason='pull request number is malformed' ;;
+    head) usage_args[2]=invalid; reason='expected head SHA is malformed' ;;
+  esac
+  OUT="$(bash "$receipt_helper" "${usage_args[@]}" 2>&1)"
+  RC=$?
+  expect "malformed $malformed reports the receipt verifier usage failure" 2 "$reason"
+  bash "$receipt_helper" "${usage_args[@]}" >/dev/full 2>&1
+  RC=$?
+  if [ "$RC" -eq 2 ] && [ ! -e "$tmp/usage-result" ] && [ ! -s "$CALLS" ]; then
+    pass "unwritable diagnostics preserve the malformed $malformed usage failure"
+  else
+    fail "unwritable diagnostics changed the malformed $malformed usage failure (rc=$RC)"
+  fi
+done
 
 # --- verifier contract -------------------------------------------------------------
 # Gate R trusts only the verifier's documented results: 0 with a well-formed result
