@@ -9,14 +9,12 @@
 # Exits 0 and writes "<review-id>\t<reviewer-login>" to <result-file> only when the
 # newest exact-head review from a current maintain/admin account is a COMMENTED review
 # whose entire trimmed body is the canonical approval marker, and a second read finds
-# no later verdict. Every refusal prints one `::error::` line naming its reason and
-# exits non-zero; an API failure is a refusal, never a pass. Exit 1 means no valid
-# receipt; exit 3 means a review listing or a reviewer permission could not be read, so
-# the receipt is unanswered rather than refused (Gate R reports that as exit 1, the
-# terminal workflow refuses on either); exit 2 is a malformed argument. A failed re-fetch
-# of the selected review stays exit 1: a deleted review answers it just as a server
-# error does. Needs a token that can read pull-request reviews and collaborator
-# permission (GH_TOKEN).
+# no later verdict. Every failure prints one `::error::` line naming its reason and
+# exits non-zero. Exit 1 means no valid receipt. Exit 3 means a review listing, the
+# selected review, or a reviewer permission could not be read. Gate R reports status 3
+# as an evaluation fault (exit 1), and the terminal workflow blocks on either status.
+# Exit 2 is a malformed argument. Needs a token that can read pull-request reviews
+# and collaborator permission (GH_TOKEN).
 set -euo pipefail
 
 [ "$#" -eq 4 ] || { echo "usage: $0 <owner/repo> <pr-number> <40-hex-head> <result-file>" >&2; exit 2; }
@@ -100,7 +98,7 @@ review_id="$(cut -f1 <<<"$selected")"
 reviewer="$(cut -f2 <<<"$selected")"
 
 live_review="$(gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$review_id")" || {
-  echo "::error::could not re-fetch independent-review verdict $review_id"; exit 1;
+  echo "::error::could not re-fetch independent-review verdict $review_id"; exit 3;
 }
 jq -e --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SHA" \
   --arg login "$reviewer" --arg marker "$marker" '
