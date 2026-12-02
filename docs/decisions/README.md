@@ -12,6 +12,8 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0368](0368-cli-447-integration-equivalence-arb/README.md) | 2026-12-02 | Archive the CLI snapshot integration-equivalence board |
+| [0367](0367-cli-447-snapshot-source-arb/README.md) | 2026-12-02 | Archive the CLI snapshot source-fix board |
 | [0366](0366-cloud-629-dependency-arb/README.md) | 2026-12-02 | Archive the Cloud dependency and managed Pulumi board |
 | [0365](0365-cli-449-proxy-client-kit-arb/README.md) | 2026-12-02 | Archive the shared proxy client kit board |
 | [0364](0364-cli-450-nexus-boundary-arb/README.md) | 2026-12-02 | Archive the Nexus bootstrap boundary board |
