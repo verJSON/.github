@@ -1093,12 +1093,18 @@ if [ "$promotion_enabled" = true ]; then
   [ -r "$receipt_verifier" ] \
     || fault 1 "Gate R cannot evaluate $repo#$pr: its receipt verifier $receipt_verifier is missing; run the assertion from a canonical verJSON/.github checkout"
   # Only the verifier's documented results are trusted: 0 passes, 1 refuses the receipt
-  # (exit 6), and 3 means a read failed, so the receipt is unanswered, an evaluation
+  # (exit 6), and 3 means evaluation failed, so the receipt is unanswered, an evaluation
   # fault like every other API failure here. Any other status, a usage error or a
   # signal, is an evaluation fault too, never a refusal and never a pass.
   receipt_status=0
-  bash "$receipt_verifier" "$repo" "$pr" "$head_sha" "$scratch/receipt.tsv" </dev/null >"$scratch/receipt.out" 2>&1 \
+  # Open the capture before running the verifier so its status cannot be a shell
+  # redirection failure. Write through that descriptor without reopening the path.
+  { exec {receipt_output_fd}>"$scratch/receipt.out"; } 2>/dev/null \
+    || fault 1 "Gate R cannot evaluate $repo#$pr head $head_sha: could not open the receipt verifier's output"
+  bash "$receipt_verifier" "$repo" "$pr" "$head_sha" "$scratch/receipt.tsv" </dev/null >&"$receipt_output_fd" 2>&1 \
     || receipt_status=$?
+  exec {receipt_output_fd}>&- \
+    || fault 1 "Gate R cannot evaluate $repo#$pr head $head_sha: could not close the receipt verifier's output"
   receipt_reason="$(sed -n 's/^::error:://p' "$scratch/receipt.out" | tail -n 1)"
   case "$receipt_status" in
     0)

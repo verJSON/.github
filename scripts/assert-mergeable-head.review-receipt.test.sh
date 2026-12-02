@@ -992,6 +992,166 @@ run_with_citation_companion 1
 expect "a documented citation companion refusal still refuses admission" 6 \
   "an exact-head preceding arb-consensus citation COMMENT is required"
 
+# Exercise the assertion and real verifier with faults at their local output files.
+cat >"$tmp/receipt-io-env.sh" <<'RECEIPT_IO'
+if [ "${0##*/}" = assert-mergeable-head.sh ]; then
+  mktemp() {
+    if [ "$#" -eq 1 ] && [ "$1" = -d ]; then
+      printf '%s\n' "$RECEIPT_SCRATCH"
+    else
+      command mktemp "$@"
+    fi
+  }
+elif [ "${0##*/}" = independent-review-receipt.sh ] && [ -n "${RECEIPT_VERIFIER_STARTED:-}" ]; then
+  if [ -n "${RECEIPT_DIAGNOSTIC_FAULT:-}" ]; then
+    exec >/dev/full 2>&1 || exit 90
+    mktemp() {
+      if [[ "$RECEIPT_DIAGNOSTIC_FAULT" == inventory-* ]]; then
+        if [ -e "$RECEIPT_INVENTORY.first-call" ]; then
+          case "$RECEIPT_DIAGNOSTIC_FAULT" in
+            inventory-create) return 1 ;;
+            *) printf '%s\n' "$RECEIPT_INVENTORY"; return ;;
+          esac
+        fi
+        : >"$RECEIPT_INVENTORY.first-call"
+      fi
+      command mktemp "$@"
+    }
+    rm() {
+      if [ "$RECEIPT_DIAGNOSTIC_FAULT" = inventory-cleanup ] && [ "${2:-}" = "$RECEIPT_INVENTORY" ]; then
+        return 1
+      fi
+      command rm "$@"
+    }
+  fi
+  : >"$RECEIPT_VERIFIER_STARTED"
+elif [ "${0##*/}" = arb-consensus-citation.sh ] && [ "${RECEIPT_DIAGNOSTIC_FAULT:-}" = citation-abnormal ]; then
+  exit 127
+fi
+RECEIPT_IO
+
+reset_env
+receipt_scratch="$tmp/capture-open"
+mkdir -p "$receipt_scratch/receipt.out" || exit 1
+RECEIPT_SCRATCH="$receipt_scratch" RECEIPT_VERIFIER_STARTED="$tmp/verifier-started" \
+  BASH_ENV="$tmp/receipt-io-env.sh" run
+expect "a verifier output open failure leaves Gate R unevaluated" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not open the receipt verifier's output"
+if [ -e "$tmp/verifier-started" ]; then
+  fail "the verifier ran even though its output could not be opened"
+else
+  pass "the verifier does not run when its output cannot be opened"
+fi
+
+if [ ! -c /dev/full ]; then
+  fail '/dev/full is required to exercise receipt output write failures'
+  exit 1
+fi
+for operation in open write; do
+  reset_env
+  result_scratch="$tmp/result-$operation"
+  mkdir "$result_scratch" || exit 1
+  case "$operation" in
+    open) mkdir "$result_scratch/receipt.tsv" || exit 1 ;;
+    write) ln -s /dev/full "$result_scratch/receipt.tsv" || exit 1 ;;
+  esac
+  RECEIPT_SCRATCH="$result_scratch" BASH_ENV="$tmp/receipt-io-env.sh" run
+  expect "a receipt result $operation failure leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not write independent-review receipt result"
+done
+
+# The original evaluation fault must survive a second failure delivering its diagnostic.
+mkdir "$tmp/missing-companion" || exit 1
+receipt_helper="$here/ci-gate/independent-review-receipt.sh"
+cp "$receipt_helper" "$tmp/missing-companion/" || exit 1
+run_without_receipt_diagnostics() { # scenario helper|caller
+  local scenario="$1" entry="$2" helper="$receipt_helper"
+  local scratch="$tmp/diagnostic-$scenario-$entry" started inventory
+  started="$scratch.entered"
+  inventory="$scratch-inventory"
+  mkdir "$scratch" || exit 1
+  reset_env
+  case "$scenario" in
+    list) export FAIL_REVIEW_LIST_AT=1 ;;
+    fetch) export FAIL_REVIEW_REFETCH_ID=82 ;;
+    decode) export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY='{' ;;
+    schema)
+      REVIEW_REFETCH_BODY="$(jq -c '.body = null' <<<"$receipt")" || exit 1
+      export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
+      ;;
+    response-cleanup) export FAIL_RAW_REVIEW_CLEANUP_ID=82 ;;
+    latest-list) export FAIL_REVIEW_LIST_AT=2 ;;
+    companion-missing) helper="$tmp/missing-companion/independent-review-receipt.sh" ;;
+    inventory-write) ln -s /dev/full "$inventory" || exit 1 ;;
+    inventory-cleanup) : >"$inventory" || exit 1 ;;
+    citation-fault) export FAIL_ARCHIVE=1 ;;
+    result-open) mkdir "$scratch/receipt.tsv" || exit 1 ;;
+    result-write) ln -s /dev/full "$scratch/receipt.tsv" || exit 1 ;;
+  esac
+  local -x RECEIPT_DIAGNOSTIC_FAULT="$scenario" RECEIPT_SCRATCH="$scratch"
+  local -x RECEIPT_VERIFIER_STARTED="$started" RECEIPT_INVENTORY="$inventory"
+  local -x BASH_ENV="$tmp/receipt-io-env.sh"
+  if [ "$entry" = helper ]; then
+    OUT="$(bash "$helper" "$REPO" "$PR" "$HEAD_SHA" "$scratch/receipt.tsv" 2>&1)"
+    RC=$?
+    if [ -e "$started" ] && [ "$RC" -eq 3 ] && [ -z "$OUT" ]; then
+      pass "$scenario preserves verifier exit 3 with unwritable diagnostics"
+    else
+      fail "$scenario did not preserve verifier exit 3 with unwritable diagnostics (rc=$RC, output: $OUT)"
+    fi
+  else
+    run
+    if [ ! -e "$started" ]; then
+      fail "$scenario did not start the real verifier"
+    fi
+    expect "$scenario stays unevaluated when the verifier cannot write diagnostics" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA:"
+  fi
+}
+
+for scenario in list fetch decode schema response-cleanup latest-list companion-missing \
+  inventory-create inventory-write inventory-cleanup citation-fault citation-abnormal result-open result-write; do
+  run_without_receipt_diagnostics "$scenario" helper
+  if [ "$scenario" != companion-missing ]; then
+    run_without_receipt_diagnostics "$scenario" caller
+  fi
+done
+
+# A pipe whose reader exited sends SIGPIPE instead of returning a write error.
+cat >"$tmp/diagnostic-pipe-env.sh" <<'DIAGNOSTIC_PIPE'
+if [ "${0##*/}" = independent-review-receipt.sh ]; then
+  IFS= read -r ready || exit 90
+fi
+DIAGNOSTIC_PIPE
+reset_env
+mkdir "$tmp/result-pipe" || exit 1
+BASH_ENV="$tmp/diagnostic-pipe-env.sh" python3 - "$receipt_helper" "$REPO" "$PR" "$HEAD_SHA" "$tmp/result-pipe" <<'PY'
+import subprocess
+import sys
+
+with subprocess.Popen(
+    ["bash", *sys.argv[1:]],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+) as verifier:
+    verifier.stdout.close()
+    verifier.stdin.write(b"ready\n")
+    verifier.stdin.close()
+    try:
+        status = verifier.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        verifier.kill()
+        raise
+sys.exit(128 - status if status < 0 else status)
+PY
+RC=$?
+if [ "$RC" -eq 3 ]; then
+  pass "a broken diagnostic pipe preserves verifier exit 3 after a result fault"
+else
+  fail "a broken diagnostic pipe changed the result fault (rc=$RC)"
+fi
+
 # --- verifier contract -------------------------------------------------------------
 # Gate R trusts only the verifier's documented results: 0 with a well-formed result
 # line, 1 (refused), and 3 (a read failed). Anything else is an evaluation fault. The

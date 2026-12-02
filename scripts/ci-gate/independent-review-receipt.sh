@@ -9,14 +9,20 @@
 # Exits 0 and writes "<review-id>\t<reviewer-login>" to <result-file> only when the
 # newest exact-head review from a current maintain/admin account is a COMMENTED review
 # whose entire trimmed body is the canonical approval marker, and a second read finds
-# no later verdict. Every failure prints one `::error::` line naming its reason and
-# exits non-zero. Exit 1 means no valid receipt. Exit 3 means a review listing, the
-# selected review, or a reviewer permission could not be read, or the citation
-# verifier could not be evaluated. Gate R reports status 3
+# no later verdict. Failures exit non-zero and report their reason when diagnostic
+# output is writable. Exit 1 means no valid receipt. Exit 3 means a review listing, the
+# selected review, or a reviewer permission could not be read, the citation
+# verifier could not be evaluated, or the result could not be written. Gate R reports status 3
 # as an evaluation fault (exit 1), and the terminal workflow blocks on either status.
 # Exit 2 is a malformed argument. Needs a token that can read pull-request reviews
 # and collaborator permission (GH_TOKEN).
 set -euo pipefail
+
+evaluation_fault() {
+  # Isolate the write so even SIGPIPE cannot replace the evaluation fault.
+  (printf '::error::%s\n' "$1" >&"${2:-1}") || true
+  exit 3
+}
 
 [ "$#" -eq 4 ] || { echo "usage: $0 <owner/repo> <pr-number> <40-hex-head> <result-file>" >&2; exit 2; }
 TARGET_REPO="$1"
@@ -88,9 +94,8 @@ select_privileged_candidate() {
 }
 
 reviews="$(gh api --paginate \
-  "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews?per_page=100" | jq -s '.')" || {
-  echo "::error::could not list the reviews of $TARGET_REPO#$PR_NUMBER"; exit 3;
-}
+  "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews?per_page=100" | jq -s '.')" \
+  || evaluation_fault "could not list the reviews of $TARGET_REPO#$PR_NUMBER"
 selected="$(select_privileged_candidate "$reviews")" || {
   [ "$?" -eq 3 ] && exit 3
   echo "::error::an exact-head independent-review verdict is required before autonomous merge"; exit 1;
@@ -99,10 +104,9 @@ review_id="$(cut -f1 <<<"$selected")"
 reviewer="$(cut -f2 <<<"$selected")"
 
 live_review_file="$(mktemp)" || exit 3
-trap 'rm -f "$live_review_file" || echo "::error::could not remove temporary independent-review response" >&2' EXIT
-gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$review_id" >"$live_review_file" 2>/dev/null || {
-  echo "::error::could not re-fetch independent-review verdict $review_id"; exit 3;
-}
+trap 'rm -f "$live_review_file" || (echo "::error::could not remove temporary independent-review response" >&2) || true' EXIT
+gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$review_id" >"$live_review_file" 2>/dev/null \
+  || evaluation_fault "could not re-fetch independent-review verdict $review_id"
 # Decode strictly before Bash or jq can discard raw NUL bytes.
 live_review="$(python3 -c '
 import json, sys
@@ -116,9 +120,8 @@ def unique_members(pairs):
 with open(sys.argv[1], "rb") as response:
     review = json.loads(response.read().decode("utf-8"), object_pairs_hook=unique_members)
 print(json.dumps(review, allow_nan=False))
-' "$live_review_file" 2>/dev/null)" || {
-  echo "::error::independent-review verdict $review_id returned a malformed response"; exit 3;
-}
+' "$live_review_file" 2>/dev/null)" \
+  || evaluation_fault "independent-review verdict $review_id returned a malformed response"
 receipt_matches="$(jq -r --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SHA" \
   --arg login "$reviewer" --arg marker "$marker" '
     if type != "object" or (.id | type != "number" or floor != .) or .id != $id
@@ -135,21 +138,17 @@ receipt_matches="$(jq -r --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SH
         .user.login == $login and
         (.body | type == "string" and gsub("^\\s+|\\s+$"; "") == $marker)
     end
-  ' <<<"$live_review" 2>/dev/null)" || {
-  echo "::error::independent-review verdict $review_id returned a malformed response"; exit 3;
-}
-rm -f "$live_review_file" || {
-  echo "::error::could not remove temporary independent-review response"; exit 3;
-}
+  ' <<<"$live_review" 2>/dev/null)" \
+  || evaluation_fault "independent-review verdict $review_id returned a malformed response"
+rm -f "$live_review_file" || evaluation_fault "could not remove temporary independent-review response"
 trap - EXIT
 [ "$receipt_matches" = true ] || {
     echo "::error::latest independent-review verdict is edited, withdrawn, dismissed, or not approving"; exit 1;
   }
 
 latest_reviews="$(gh api --paginate \
-  "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews?per_page=100" | jq -s '.')" || {
-  echo "::error::could not list the reviews of $TARGET_REPO#$PR_NUMBER"; exit 3;
-}
+  "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews?per_page=100" | jq -s '.')" \
+  || evaluation_fault "could not list the reviews of $TARGET_REPO#$PR_NUMBER"
 latest_selected="$(select_privileged_candidate "$latest_reviews")" || {
   [ "$?" -eq 3 ] && exit 3
   echo "::error::could not revalidate latest independent-review verdict"; exit 1;
@@ -162,15 +161,15 @@ latest_selected="$(select_privileged_candidate "$latest_reviews")" || {
 # ARB run id + slate digest and verify against an archived chair/ledger locator.
 citation_verifier="$(dirname "${BASH_SOURCE[0]}")/arb-consensus-citation.sh"
 [[ -f "$citation_verifier" && -r "$citation_verifier" ]] \
-  || { echo "::error::arb-consensus citation verifier $citation_verifier is missing or unreadable"; exit 3; }
-reviews_tmp="$(mktemp)" || { echo "::error::could not create temporary citation review inventory"; exit 3; }
+  || evaluation_fault "arb-consensus citation verifier $citation_verifier is missing or unreadable"
+reviews_tmp="$(mktemp)" || evaluation_fault "could not create temporary citation review inventory"
 trap 'rm -f "$reviews_tmp" || true' EXIT
-printf '%s\n' "$latest_reviews" >"$reviews_tmp" \
-  || { echo "::error::could not write temporary citation review inventory"; exit 3; }
+(printf '%s\n' "$latest_reviews" >"$reviews_tmp") \
+  || evaluation_fault "could not write temporary citation review inventory"
 citation_status=0
 citation_out="$(bash "$citation_verifier" "$TARGET_REPO" "$PR_NUMBER" "$EXPECTED_HEAD_SHA" \
   "$review_id" "$reviews_tmp" 2>&1)" || citation_status=$?
-rm -f "$reviews_tmp" || { echo "::error::could not remove temporary citation review inventory"; exit 3; }
+rm -f "$reviews_tmp" || evaluation_fault "could not remove temporary citation review inventory"
 trap - EXIT
 case "$citation_status" in
   0)
@@ -186,13 +185,13 @@ case "$citation_status" in
         citation_reason="arb-consensus citation verifier could not evaluate the review"
       fi
     fi
-    printf '::error::%.3000s\n' "$citation_reason" >&2
+    (printf '::error::%.3000s\n' "$citation_reason" >&2) || true
     exit "$citation_status"
     ;;
   *)
-    echo "::error::arb-consensus citation verifier exited with unexpected status $citation_status"
-    exit 3
+    evaluation_fault "arb-consensus citation verifier exited with unexpected status $citation_status"
     ;;
 esac
 
-printf '%s\t%s\n' "$review_id" "$reviewer" >"$result_file"
+(printf '%s\t%s\n' "$review_id" "$reviewer" >"$result_file") \
+  || evaluation_fault "could not write independent-review receipt result" 2
