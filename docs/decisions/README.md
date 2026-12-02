@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0369](0369-dotgithub-2345-corrected-source-arb/README.md) | 2026-12-02 | Archive the corrected merge-admission source board |
 | [0368](0368-cli-447-integration-equivalence-arb/README.md) | 2026-12-02 | Archive the CLI snapshot integration-equivalence board |
 | [0367](0367-cli-447-snapshot-source-arb/README.md) | 2026-12-02 | Archive the CLI snapshot source-fix board |
 | [0366](0366-cloud-629-dependency-arb/README.md) | 2026-12-02 | Archive the Cloud dependency and managed Pulumi board |
