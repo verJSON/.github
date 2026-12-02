@@ -145,11 +145,11 @@ expect() { # label expected-rc needle
 # and nothing in the refusal advises any way to re-arm: a re-arm itself, a reopen, a
 # new head, a re-run of the run, the interim recovery, or the sweep. The prohibition
 # itself and the required workflow's path (gate-rearm.yml) are not advice.
-expect_no_rearm() { # label reason
+expect_no_rearm() { # label reason [expected-rc]
   local advice
   advice="${OUT//Do not re-arm./}"
   advice="${advice//"$GATE_PATH"/}"
-  if [ "$RC" -eq 3 ] && grep -qF -- "[$2] Do not re-arm. The evidence cannot be attributed. Re-run the read-only assertion. If the refusal persists, escalate on #1905 with the message." <<<"$OUT" \
+  if [ "$RC" -eq "${3:-3}" ] && grep -qF -- "[$2] Do not re-arm. The evidence cannot be attributed. Re-run the read-only assertion. If the refusal persists, escalate on #1905 with the message." <<<"$OUT" \
      && ! grep -qiE 're-?arm|reopen|push a new head|re-?run (this|the) (run|arm|required (arm|workflow))|re-?trigger|interim recovery|sweep' <<<"$advice"; then pass "$1"
   else fail "$1 (rc=$RC, output: $OUT)"; fi
 }
@@ -567,16 +567,52 @@ expect_no_rearm "a changed refusal never advises a re-arm" changed
 # ref with no required workflow: that is the vacuous pass, and it is reserved for a
 # ref whose rules carry no workflows rule at all.
 for mutation in 'del(.ruleset_id)' '.ruleset_id = "20722935"' '.ruleset_id = 0' \
-                'del(.parameters.workflows)' '.parameters.workflows = {}' '.parameters.workflows = []' \
+                'del(.parameters.workflows)' '.parameters.workflows = {}' \
                 '.parameters.workflows[0] |= del(.path)' '.parameters.workflows[0].path = ""' \
-                '.parameters.workflows[0] = "gate-rearm.yml"'; do
+                '.parameters.workflows[0] = "gate-rearm.yml"' \
+                '.parameters.workflows[0] |= del(.repository_id)' '.parameters.workflows[0].repository_id = 1.5' \
+                '.parameters.workflows[0].sha = false' '.parameters.workflows[0].ref = []'; do
   reset_env
   RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" | jq -c "$mutation")]"
   run
-  expect "a workflows rule mutated by '$mutation' fails Gate W as unreadable" 3 \
+  expect "a workflows rule mutated by '$mutation' leaves Gate W unevaluated" 1 \
     "Gate W: the workflows rules of main carry a rule it cannot read"
-  expect_no_rearm "an unreadable-rule refusal for '$mutation' never advises a re-arm" "unreadable rule"
+  expect_no_rearm "an unreadable rule '$mutation' never advises a re-arm" "unreadable rule" 1
 done
+
+reset_env
+RULES_FIXTURE="[$status_rule,$(workflows_rule '[]'),$(workflows_rule "[$workflow_entry]")]"
+run
+expect "an empty readable branch workflows list remains a Gate W refusal" 3 "empty workflows list"
+expect_no_rearm "an empty branch workflows list never advises a re-arm" "unreadable rule"
+
+for mutation in '.rules = {}' '.rules += [null]' '.updated_at = false' \
+                '.rules[0].parameters.workflows += [null]' \
+                '.rules[0].parameters.workflows[0].repository_id = false' \
+                '.rules[0].parameters.workflows[0].sha = []'; do
+  reset_env
+  RULESET_FIXTURE="$(jq -c "$mutation" <<<"$default_ruleset")"
+  run
+  expect "ruleset detail mutated by '$mutation' leaves Gate W unevaluated" 1 "malformed ruleset details"
+done
+
+reset_env
+RULESET_FIXTURE="$(jq -c 'del(.rules)' <<<"$default_ruleset")"
+run
+expect "a ruleset with omitted rules no longer proves the attached workflow" 3 "changed: ruleset"
+
+reset_env
+RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 '[]')"
+run
+expect "an empty but readable detail workflow list reports a changed rule" 3 "changed: ruleset"
+
+reset_env
+unpinned_entry="$(jq -c '.sha = null | del(.ref)' <<<"$workflow_entry")"
+RULES_FIXTURE="[$status_rule,$(workflows_rule "[$unpinned_entry]")]"
+RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$unpinned_entry]")"
+run
+expect "an unpinned workflow entry with optional fields missing or null remains readable" 3 \
+  "cancelled: required run"
 
 # --- unreadable -------------------------------------------------------------------
 reset_env

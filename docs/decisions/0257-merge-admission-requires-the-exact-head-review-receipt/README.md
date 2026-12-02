@@ -326,7 +326,7 @@ receipt fixtures still require exit `6`.
 The same unanswered-read boundary applies to HTTP-success payloads. Both the
 selected receipt and preceding citation re-fetch validate their raw response
 before Bash string normalization. Empty, whitespace-only, invalid, multiple-value
-or bodies containing raw NUL bytes and malformed consumed fields are evaluation faults,
+or bodies containing raw NUL bytes, duplicate JSON members and malformed consumed fields are evaluation faults,
 not durable refusals. The required review body is a string; nullable `commit_id`
 and `user` remain legitimate readable withdrawals. A changed, dismissed or empty
 string body still refuses admission. These boundaries follow GitHub's
@@ -334,11 +334,21 @@ string body still refuses admission. These boundaries follow GitHub's
 `2ffaf02fb335954c9f580adf4b92df39505123e3`.
 
 The branch-rules endpoint must return array pages, including legitimate empty
-arrays; every page is validated before flattening. A ruleset-detail read must
-contain an object before Gate W can determine its timing. Unreadable rules
-evidence leaves admission unanswered under ADR 0260. No sweep setting changes.
+arrays; every page is validated before flattening. Rule records and consumed
+required-check and workflow fields must be readable before a valid empty set can
+refuse admission. A ruleset-detail read must contain a matching object with
+readable provided rule and change-time fields before Gate W can interpret it.
+Legitimate omitted fields, undated strings and changed rules retain the existing
+policy outcomes. Unreadable consumed rules evidence leaves admission unanswered
+under ADR 0260. No sweep setting changes.
 The Gate R suite reproduces the raw-NUL false admission and malformed-type
 refusals, then requires fault exit `1` for both review endpoints while retaining
 refusal exit `6` for schema-permitted nulls and withdrawn content.
 Local response-file cleanup failures are also evaluation faults and name the
 failed cleanup, rather than leaving a durable refusal for an I/O failure.
+
+This bounded correction does not complete review-list pagination validation,
+strict raw-byte validation of branch-rules bodies, or binding evaluation records
+to the exact responses read. Those residuals remain tracked under #2325. Local
+fixtures establish the changed boundaries; they do not qualify hosted producer
+or terminal behavior.

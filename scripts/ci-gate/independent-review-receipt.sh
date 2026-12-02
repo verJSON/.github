@@ -105,8 +105,15 @@ gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$review_id" >"$live_review_f
 # Decode strictly before Bash or jq can discard raw NUL bytes.
 live_review="$(python3 -c '
 import json, sys
+def unique_members(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON member")
+        result[key] = value
+    return result
 with open(sys.argv[1], "rb") as response:
-    review = json.loads(response.read().decode("utf-8"))
+    review = json.loads(response.read().decode("utf-8"), object_pairs_hook=unique_members)
 print(json.dumps(review, allow_nan=False))
 ' "$live_review_file" 2>/dev/null)" || {
   echo "::error::independent-review verdict $review_id returned a malformed response"; exit 3;

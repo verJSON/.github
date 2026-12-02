@@ -112,7 +112,7 @@
 #   3  Gate A failed (required contexts absent, misattributed, pending, or not passing),
 #      or Gate W failed (a required workflow's run absent, unbound, stale, ambiguous,
 #      undated, cancelled without a same-workflow successor, or not successful; a
-#      workflows rule changed between reads, unreadable, or sharing a path). Each Gate W
+#      workflows rule with an empty list, changed between reads, or sharing a path). Each Gate W
 #      refusal ends with the runbook's recovery for every reason it names.
 #   4  Gate B failed (the head was deferred; nothing on it was verified)
 #   5  Gate C failed (some other check is pending or non-passing)
@@ -757,14 +757,47 @@ fi
 
 required="$scratch/required.json"
 jq -c '
-  [ .[]?
-    | select(type == "object" and .type == "required_status_checks")
-    | .parameters.required_status_checks[]?
-    | select(type == "object" and (.context // "") != "")
-    | { context: .context, integration_id: (.integration_id // null) }
-  ] | unique
+  def check:
+    type == "object" and (.context | type == "string")
+    and (.integration_id | . == null or (type == "number" and floor == .));
+  def rule:
+    type == "object" and (.type | type == "string" and length > 0)
+    and (if .type == "required_status_checks" then
+      (.parameters | type == "object")
+      and (.parameters.required_status_checks | type == "array" and all(.[]; check))
+    else true end);
+  if all(.[]; rule) then
+    [ .[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?
+      | { context, integration_id } ] | unique
+  else error("malformed branch rule") end
 ' <<<"$rules_json" >"$required" \
-  || fault 1 "failed to parse branch rules for $repo@$base_ref"
+  || fault 1 "Gate A found a malformed branch rule for $repo@$base_ref and cannot establish the required-check set"
+
+# The branch and ruleset endpoints use the same workflow-entry schema. Validate
+# fields used in the gate, keeping the complete entry for comparison across reads.
+required_workflow_shape='
+  def integer: type == "number" and floor == .;
+  def optional_string: . == null or type == "string";
+  def workflow_entry:
+    type == "object" and (.path | type == "string" and length > 0)
+    and (.repository_id | integer)
+    and (.ref | optional_string) and (.sha | optional_string);
+  def workflow_parameters:
+    (.parameters | type == "object")
+    and (.parameters.workflows | type == "array" and all(.[]; workflow_entry));
+'
+required_workflows="$scratch/required-workflows.json"
+jq -ce "$required_workflow_shape"'
+  [ .[] | select(.type == "workflows") ]
+  | if all(.[]; (.ruleset_id | integer and . >= 1) and workflow_parameters)
+    then [ .[] | .ruleset_id as $ruleset | .parameters.workflows[] | { ruleset_id: $ruleset, path: .path, entry: . } ]
+    else false end
+' <<<"$rules_json" >"$required_workflows" \
+  || fault 1 "Gate W: the workflows rules of $base_ref carry a rule it cannot read, so the required workflows of $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')"
+empty_workflow_list="$(jq -r 'any(.[]; .type == "workflows" and (.parameters.workflows | length == 0))' <<<"$rules_json")" \
+  || fault 1 "failed to check for empty workflows lists for $repo@$base_ref"
+[ "$empty_workflow_list" != true ] \
+  || fault 3 "Gate W: the workflows rules of $base_ref carry an empty workflows list, so the required workflows of $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')"
 
 required_count="$(jq 'length' <"$required")" \
   || fault 1 "failed to count the required contexts of $repo@$base_ref"
@@ -777,10 +810,7 @@ if [ "$required_count" -eq 0 ]; then
   rule_count="$(jq 'length' <<<"$rules_json")" \
     || fault 1 "failed to count the rules returned for $repo@$base_ref"
   if [ "$rule_count" -gt 0 ]; then
-    # The fallback sits OUTSIDE the object filter on purpose: `objects | (.type // "?")`
-    # drops non-objects before the default can apply, so an array of non-objects rendered
-    # an empty type list into a sentence that promises one.
-    rule_types="$(jq -r '[ .[]? | if type == "object" then (.type // "?") else "?" end ] | unique | join(", ")' <<<"$rules_json")" \
+    rule_types="$(jq -r 'map(.type) | unique | join(", ")' <<<"$rules_json")" \
       || rule_types="unreadable"
     fault 3 "$repo@$base_ref declares no required status checks, so a green rollup proves nothing about it; this assertion cannot gate an ungoverned ref. Its ruleset WAS read and does govern the ref -- $rule_count rule(s) of type: $rule_types -- so the remedy is to add a required_status_checks rule to the ruleset that already exists, not to create a ruleset."
   fi
@@ -872,18 +902,6 @@ unbound="$(jq -rn --slurpfile required "$required" '
 # workflow succeeded on the head, and nothing above reads it: Gate A reads only
 # `required_status_checks`, and the ADR 0226 family set-aside dismisses exactly the run
 # such a rule needs. Gate W is a fail-closed precondition, never authorization evidence.
-required_workflows="$scratch/required-workflows.json"
-# Types are checked, never truthiness: a rule whose shape Gate W cannot read must not
-# read as a ref with no required workflow, which is the vacuous pass.
-jq -ce '
-  [ .[]? | select(type == "object" and .type == "workflows") ]
-  | if all(.[]; (.ruleset_id | type) == "number" and .ruleset_id >= 1 and (.ruleset_id | floor) == .ruleset_id
-                and (.parameters.workflows | type) == "array" and (.parameters.workflows | length) > 0
-                and all(.parameters.workflows[]; type == "object" and (.path | type) == "string" and .path != ""))
-    then [ .[] | .ruleset_id as $ruleset | .parameters.workflows[] | { ruleset_id: $ruleset, path: .path, entry: . } ]
-    else false end
-' <<<"$rules_json" >"$required_workflows" \
-  || fault 3 "Gate W: the workflows rules of $base_ref carry a rule it cannot read (each needs a numeric ruleset_id and a non-empty parameters.workflows list of entries with a path), so the required workflows of $repo#$pr cannot be established; Gate W refuses rather than read the ref as requiring none. $(gate_w_recovery '["unreadable rule"]')"
 # A run reports its path but not the repository its workflow came from, so two required
 # workflows at one path could each be satisfied by the other's run.
 duplicate_paths="$(jq -r '[ group_by(.path)[] | select(length > 1) | "\(length) required workflows at \(.[0].path)" ] | join(", ")' \
@@ -905,14 +923,21 @@ while IFS= read -r ruleset_id; do
   ruleset_raw="$scratch/ruleset-$ruleset_id.json"
   gh api "repos/$repo/rulesets/$ruleset_id" </dev/null >"$ruleset_raw" \
     || permission_fault "Gate W failed to read ruleset $ruleset_id of $repo, which dates its workflows rule" "Metadata" "contents"
-  jq -cs --slurpfile acc "$rulesets" --arg id "$ruleset_id" '
-    if length == 1 and (.[0] | type == "object" and .id == ($id | tonumber)) then
+  jq -cs --slurpfile acc "$rulesets" --arg id "$ruleset_id" "$required_workflow_shape"'
+    def rule:
+      type == "object" and (.type | type == "string" and length > 0)
+      and (if .type == "workflows" then workflow_parameters else true end);
+    def detail:
+      type == "object" and .id == ($id | tonumber)
+      and (if has("updated_at") then (.updated_at | type == "string") else true end)
+      and (if has("rules") then (.rules | type == "array" and all(.[]; rule)) else true end);
+    if length == 1 and (.[0] | detail) then
       .[0] | $acc[0] + { ($id): { updated_at: .updated_at,
-                           workflows: [ .rules[]? | select(type == "object" and .type == "workflows")
-                                        | .parameters.workflows[]? ] } }
-    else error("not the ruleset requested") end' \
+                           workflows: [ .rules[]? | select(.type == "workflows")
+                                        | .parameters.workflows[] ] } }
+    else error("malformed ruleset details or incorrect ruleset ID") end' \
     <"$ruleset_raw" >"$rulesets.next" \
-    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset, so it cannot date the workflows rule; it cannot be reasoned over"
+    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset or carries malformed ruleset details, so it cannot date the workflows rule"
   mv "$rulesets.next" "$rulesets" \
     || fault 1 "failed to record ruleset $ruleset_id of $repo"
 done <"$ruleset_ids"

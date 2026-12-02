@@ -248,6 +248,22 @@ expect_cleanup_fault() { # review-id review-description
   "$REAL_RM" -rf "$tmp/cleanup-case"
 }
 
+expect_duplicate_refetch() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" field
+  for field in body login; do
+    reset_env
+    if [ "$field" = body ]; then
+      REVIEW_REFETCH_BODY='{"body":"withdrawn",'"${valid_review#\{}"
+    else
+      REVIEW_REFETCH_BODY="$(sed 's/"login":/"login":"different-reviewer","login":/' <<<"$valid_review")"
+    fi
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a duplicate $field in the $description response leaves Gate R unevaluated" 1 \
+      "$description $review_id returned a malformed response"
+  done
+}
+
 # --- absent ---------------------------------------------------------------------
 reset_env
 REVIEWS_FIXTURE='[]'
@@ -297,6 +313,7 @@ done
 expect_unreadable_refetch 81 'arb-consensus citation review' "$citation"
 expect_typed_refetch 81 'arb-consensus citation review' "$citation"
 expect_cleanup_fault 81 'arb-consensus'
+expect_duplicate_refetch 81 'arb-consensus citation review' "$citation"
 
 reset_env
 REVIEW_REFETCH_BODY="$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User 'Edited citation')"
@@ -791,8 +808,8 @@ RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workfl
 RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0] |= del(.repository_id)' <<<"$RULESET_FIXTURE")"
 REVIEWS_FIXTURE='[]'
 run
-expect "an arm-path workflows entry without a repository id cannot be classified" 1 \
-  "Gate R cannot establish whether $REPO@main is promotion-enabled: a workflows rule names $GATE_PATH without a numeric repository_id"
+expect "an arm-path workflows entry without a repository id faults before receipt classification" 1 \
+  "Gate W: the workflows rules of main carry a rule it cannot read"
 
 # A present but non-numeric id is the same unreadable repository, not a foreign one: a
 # truthiness check would accept the string and then find it unequal to the numeric arm.
@@ -801,8 +818,8 @@ RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workfl
 RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0].repository_id |= tostring' <<<"$RULESET_FIXTURE")"
 REVIEWS_FIXTURE='[]'
 run
-expect "an arm-path workflows entry with a string repository id cannot be classified" 1 \
-  "Gate R cannot establish whether $REPO@main is promotion-enabled: a workflows rule names $GATE_PATH without a numeric repository_id"
+expect "an arm-path workflows entry with a string repository id faults before receipt classification" 1 \
+  "Gate W: the workflows rules of main carry a rule it cannot read"
 
 # --- malformed -------------------------------------------------------------------
 reset_env
@@ -895,6 +912,7 @@ expect "an unreadable selected receipt leaves Gate R unevaluated and names the r
 expect_unreadable_refetch 82 'independent-review verdict' "$receipt"
 expect_typed_refetch 82 'independent-review verdict' "$receipt"
 expect_cleanup_fault 82 'independent-review'
+expect_duplicate_refetch 82 'independent-review verdict' "$receipt"
 
 reset_env
 REVIEW_REFETCH_BODY="$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer User '')"

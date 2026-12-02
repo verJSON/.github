@@ -9,8 +9,10 @@ When merge admission cannot read the required review evidence or receives a
 malformed rules response, it blocks admission and leaves the head eligible for
 the next scheduled sweep.
 
-Validate strict UTF-8 JSON and consumed review field types before interpreting
+Validate strict UTF-8 JSON, unique JSON members and consumed review field types before interpreting
 a withdrawal, preserving legitimate nullable identity fields as readable refusals.
 Local response-file cleanup failures also remain eligible for retry.
+Malformed consumed branch-rule and ruleset-detail fields also leave admission
+unanswered, while readable empty, changed and undated rules retain their refusals.
 
 Part of [#2325](https://github.com/verJSON/.github/issues/2325).

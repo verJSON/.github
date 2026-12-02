@@ -416,13 +416,51 @@ RULES_FIXTURE="$rules_bound"$'\nnull'
 run
 expect "a malformed branch-rules page after a valid page leaves Gate A unevaluated" 1 "is not a JSON array"
 
-# An array whose entries are not objects is still an array, so it lands in the populated
-# arm and its sentence promises the rule types that were read. The sentence must not come
-# out with that promise unfilled.
+for body in '["a","b"]' '[{}]' '[{"type":7}]'; do
+  reset_env
+  RULES_FIXTURE="$body"
+  run
+  expect "a branch-rules list containing $body leaves Gate A unevaluated" 1 "malformed branch rule"
+done
+
+for mutation in '. + [null]' '.[0].parameters = null' \
+                'del(.[0].parameters.required_status_checks)' \
+                '.[0].parameters.required_status_checks |= {first: .[0], second: .[1]}' \
+                '.[0].parameters.required_status_checks[1] = null' \
+                '.[0].parameters.required_status_checks[1].context = 15' \
+                '.[0].parameters.required_status_checks[1].integration_id = false' \
+                '.[0].parameters.required_status_checks[1].integration_id = 1.5'; do
+  reset_env
+  RULES_FIXTURE="$(jq -c "$mutation" <<<"$rules_bound")"
+  run
+  expect "malformed required-check inventory $mutation leaves Gate A unevaluated" 1 "malformed branch rule"
+done
+
+for body in '[{"type":"required_status_checks"}]' \
+            "$(jq -c '. + [{type:"required_status_checks"}]' <<<"$rules_bound")"; do
+  reset_env
+  RULES_FIXTURE="$body"
+  run
+  expect "a required-status rule with no inventory leaves Gate A unevaluated: $body" 1 "malformed branch rule"
+done
+
 reset_env
-RULES_FIXTURE='["a","b"]'
+RULES_FIXTURE='[{"type":"required_status_checks","parameters":{"required_status_checks":[]}}]'
 run
-expect "a populated list of non-objects still names a type rather than trailing off" 3 "2 rule(s) of type: ?"
+expect "an explicit empty inventory remains a Gate A refusal" 3 "declares no required status checks"
+
+for body in '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":""}]}}]' \
+            "$(jq -c '.[0].parameters.required_status_checks += [{context:"",integration_id:null}]' <<<"$rules_bound")"; do
+  reset_env
+  RULES_FIXTURE="$body"
+  run
+  expect "an empty-string context remains a required check: $body" 3 "absent: "
+done
+
+reset_env
+RULES_FIXTURE="$(jq -c '.[0].parameters.required_status_checks[0].integration_id = null' <<<"$rules_bound")"
+run
+expect_true_unbound "explicit null integration leaves its context unbound"
 
 # --- superseded cancellations (#1754) ----------------------------------------
 # A draft PR marked ready starts a second run of the same workflow on the same head,
