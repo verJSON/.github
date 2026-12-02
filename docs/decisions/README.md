@@ -12,6 +12,8 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0358](0358-ci-367-lockfile-security-arb/README.md) | 2026-12-02 | Archive the lockfile security qualification board |
+| [0357](0357-cloud-627-fleet-runtime-docs-arb/README.md) | 2026-12-02 | Archive the fleet runtime documentation board |
 | [0356](0356-ci-363-npm-toolchain-arb/README.md) | 2026-12-02 | Archive the npm toolchain qualification board |
 | [0355](0355-selected-review-read-fault-arb/README.md) | 2026-12-02 | Archive the selected receipt read fault board |
 | [0354](0354-runners-283-sweep-caller-arb/README.md) | 2026-12-02 | Archive the runner sweep caller board |
