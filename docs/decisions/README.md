@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0364](0364-cli-450-nexus-boundary-arb/README.md) | 2026-12-02 | Archive the Nexus bootstrap boundary board |
 | [0363](0363-cloud-632-node-types-qualification-arb/README.md) | 2026-12-02 | Archive the Cloud Node declaration board |
 | [0362](0362-ci-375-node-types-qualification-arb/README.md) | 2026-12-02 | Archive the GitLab mirror Node declaration board |
 | [0361](0361-cloud-628-admission-consumer-arb/README.md) | 2026-12-02 | Archive the CLI-cloud native admission consumer board |
