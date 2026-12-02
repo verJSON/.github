@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0346](0346-xops-35-host-render-stderr-arb/README.md) | 2026-12-02 | Archive the xops host-render stderr board |
 | [0345](0345-secrets-host-migration-u464-x33-arb/README.md) | 2026-12-01 | Archive the secrets host migration board (unrwly#464, extreme-operations-dot-ai#33) |
 | [0344](0344-verjson-cli-440-rotate-seal-delta-arb/README.md) | 2026-12-01 | Archive the verjson-cli#440 rotate-seal delta board |
 | [0343](0343-verjson-cli-440-rotate-seal-delivery-arb/README.md) | 2026-12-01 | Archive the verjson-cli#440 rotate-seal delivery board |
