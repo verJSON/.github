@@ -1,0 +1,20 @@
+# 0371 — Archive the URI proof layout conditional source board
+
+- **Date:** 2026-12-02
+- **Status:** Archived under [ADR 0309](../0309-standing-archive-only-admission-lane/README.md).
+- **Source:** [Published chair record](https://github.com/verJSON/.github/pull/2345#issuecomment-7351542629), published unedited by `pyousefi` at 2026-12-02T16:10:05Z.
+
+This archive preserves the completed conditional source board for [verJSON/.github #2345](https://github.com/verJSON/.github/pull/2345) at `a96a7524c1b151fc2f6885398ccf3f8a162ea30a`, tree `d747c80c92626bf57270a1017964460bf06dae59`, against prior source `7f872e8177bb4738b2a16930d05a02f75e6fc8f8`. The two-file change relocates the unchanged raw-rule helper declaration ahead of the URI encoding assignment and updates the same-PR NEXT fragment. The helper body and execution-bearing order, protected linter, allowlists, command registry and budgets remain unchanged. The comparison baseline is not a claim about the PR merge-base. [ADR 0369](../0369-dotgithub-2345-corrected-source-arb/README.md) remains scoped to the prior 7f source.
+
+Three fresh observed actual models accepted the exact final material slate in their untouched first formal ballots with `APPROVED_WITH_CONSTRAINTS`. Official adopted-v3 recording, submission and state-bound validation passed with consensus and state verified. All five original condition entries remain pending, verbatim, with `delivery_conditions_clear=false` and `next_action=RUN_VERIFICATION`. In particular, Opus's scope remains **"before any merge or auto-merge request"**. This archive neither adjudicates readiness nor clears, narrows, deduplicates or retargets any condition.
+
+The board requires native hosted pull_request CI to pass all required checks on exact a96 with unchanged declared budgets, including the original sixty-second review-receipt command and ninety-second URI guard, before merge. At board completion, the local command/budget set had eighty of eighty-five passing at parallelism thirty-two and eighty-four at parallelism two; the isolated receipt command still timed out at sixty seconds. Those results were not green. The prior fifty-four-second hosted pass belongs to 7f and supplies no a96 hosted qualification. The record preserves the prohibition on budget, linter, allowlist or registry changes to clear a condition, the requirement to diagnose a hosted timeout, and fresh exact-head review after any source change.
+
+The owner's explicit extension permits at most two additional scoped rounds beyond nine preserved reservations, ceiling eleven. This successor consumed one reservation: ten of eleven reserved, one unused. Historical states, raw evidence, prior withdrawals, budget-authority corrections and the old 7f source consensus remain preserved. No historical vote becomes a fresh vote, no formal ballot was repaired or retried, and no budget was reset. Structured model identity evidence is noncryptographic; shared-account standards anchors establish publication timing rather than per-agent identity. The private-adapter discovery gap remains disclosed.
+
+This archive adds no decision, human ratification, CI or runtime qualification, merge request, hold removal, release, deployment, custody, access or credential authority. Parent [#2325](https://github.com/verJSON/.github/issues/2325) remains open for its existing residuals. All platform review, independent exact-head review, archive/citation, receipt-last, readiness, current-head native CI and protected merge gates remain required. Operational sequencing interpretations stay outside the frozen source board and its balloted JSON. The original balloted slate and unballoted publication companion retain distinct digests.
+
+The [chair record](arb-record.md) has whole-file SHA-256
+`3701d2df2ad5909581772cca345015eb237af6f70a83c21a5ebc0146159898e2`.
+
+Its run id is `arb-dotgithub-2345-a96a7524-20261202`. The publication-fence digest is `3c40d656ede0542866a9d98badf95b5cb94209c35f59a1f3b04dbcd6039c9861`; the original balloted-slate digest is `11ef52b01bb55aaacf437d8f390a1b91798653707c1e2f24dc01d62351f3fba6`.
