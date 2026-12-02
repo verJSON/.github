@@ -105,6 +105,7 @@ case "$args" in
   *"/pulls/$PR/reviews/"[0-9]*)
     id="$(sed -n 's|.*/reviews/\([0-9][0-9]*\).*|\1|p' <<<"$args")"
     [ -n "$id" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    [ "$id" != "${FAIL_REVIEW_REFETCH_ID:-}" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
     # Prefer the active reviews fixture (may include citation + receipt).
     jq -ce --argjson id "$id" '
       (if type == "array" then . else [] end) as $rows
@@ -156,7 +157,7 @@ reset_env() { # [target-repo]
   REPO="${1:-$DEFAULT_REPO}"
   : >"$CALLS"
   printf '0\n' >"$REVIEW_LIST_CALLS"
-  unset LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
+  unset LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
   export REVIEWER_ROLE=maintain
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"},\"author\":{\"login\":\"delivery-author\"}}"
   export RULES_FIXTURE="[$status_rule,$arm_rule]"
@@ -795,6 +796,12 @@ export FAIL_REVIEW_LIST=1
 run
 expect "an unreadable review listing leaves Gate R unevaluated and names the read that failed" 1 \
   "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not list the reviews of $REPO#$PR"
+
+reset_env
+export FAIL_REVIEW_REFETCH_ID=82
+run
+expect "an unreadable selected receipt leaves Gate R unevaluated and names the re-fetch" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch independent-review verdict 82"
 
 # Only the revalidating listing fails: the receipt was found, but nothing proves that no
 # later verdict superseded it.

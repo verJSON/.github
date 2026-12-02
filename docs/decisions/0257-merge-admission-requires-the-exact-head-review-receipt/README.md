@@ -305,3 +305,18 @@ mutants also fail it. `scripts/workflow-checkout-isolation.test.py` requires eve
 job reads from a fixed-path sparse checkout, such as `.gate-trust`, to be in that job's
 sparse list, so dropping the verifier from the terminal workflow's checkout fails CI
 rather than every terminal merge.
+
+## 2026-12-02 correction — Classify a failed selected-receipt read as an evaluation fault
+
+When the selected review cannot be re-fetched, the verifier exits `3` and Gate R
+reports an evaluation fault (assertion exit `1`). A successful read that shows a
+changed or dismissed receipt remains a definite refusal (assertion exit `6`).
+Both outcomes block admission and terminal merge. Under the
+[ADR 0260 sweep policy](../0260-native-merge-admission-through-a-producer-posted-check/README.md#amendment-2026-11-30-the-scheduled-sweep-skips-a-head-its-evaluation-still-answers-for),
+the fault leaves no evaluation record, so the next sweep can retry this read
+([#2325](https://github.com/verJSON/.github/issues/2325)).
+
+The Gate R fixture injects HTTP 502 only on the selected review's re-fetch.
+It observed exit `6` before the correction and now requires exit `1` with the
+failed review ID in the diagnostic. The existing malformed and dismissed
+receipt fixtures still require exit `6`.
