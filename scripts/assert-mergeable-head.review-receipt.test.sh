@@ -272,6 +272,40 @@ expect_exact_refetch_id() { # review-id review-description valid-review-json
     "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id.5 returned a malformed response"
 }
 
+expect_large_integral_refetch_id() { # review-id review-description valid-review-json
+  # jq 1.6 cannot retain this odd integer when assembling the review inventory.
+  if [ "$(jq -n '9007199254740993')" != 9007199254740993 ]; then
+    printf 'skip - large exact review IDs require a precision-preserving jq\n'
+    return
+  fi
+  local original_id="$1" description="$2" valid_review="$3" review_id number
+  local listed_citation listed_receipt withdrawn
+  listed_citation="$(printf '{"id":9007199254740993,%s' "${citation#*,}")"
+  listed_receipt="$(printf '{"id":9007199254740995,%s' "${receipt#*,}")"
+  if [ "$original_id" = 81 ]; then review_id=9007199254740993
+  else review_id=9007199254740995; fi
+  withdrawn="$(jq -c '.user=null' <<<"$valid_review")"
+  for number in "$review_id" "$review_id.0" "$((review_id * 10))e-1"; do
+    reset_env
+    export REVIEWS_FIXTURE="[$listed_citation,$listed_receipt]"
+    REVIEW_REFETCH_BODY="$(printf '{"id":%s,%s' "$number" "${withdrawn#*,}")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a withdrawn $description with exact large id $number conclusively refuses admission" 6 \
+      'is edited, withdrawn, dismissed, or not approving'
+    if ! grep -Fq "repos/$REPO/pulls/$PR/reviews/$review_id" "$CALLS"; then
+      fail "the $description re-fetch did not request exact id $review_id"
+    fi
+  done
+  reset_env
+  export REVIEWS_FIXTURE="[$listed_citation,$listed_receipt]"
+  REVIEW_REFETCH_BODY="$(printf '{"id":%s.0,%s' "$((review_id + 1))" "${withdrawn#*,}")"
+  export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+  run
+  expect "a neighboring large $description id leaves Gate R unevaluated" 1 \
+    "$description $review_id returned a malformed response"
+}
+
 expect_cleanup_fault() { # review-id review-description
   reset_env
   mkdir -p "$tmp/cleanup-case"
@@ -347,6 +381,7 @@ done
 expect_unreadable_refetch 81 'arb-consensus citation review' "$citation"
 expect_typed_refetch 81 'arb-consensus citation review' "$citation"
 expect_exact_refetch_id 81 'arb-consensus citation review' "$citation"
+expect_large_integral_refetch_id 81 'arb-consensus citation review' "$citation"
 expect_cleanup_fault 81 'arb-consensus'
 expect_duplicate_refetch 81 'arb-consensus citation review' "$citation"
 
@@ -947,6 +982,7 @@ expect "an unreadable selected receipt leaves Gate R unevaluated and names the r
 expect_unreadable_refetch 82 'independent-review verdict' "$receipt"
 expect_typed_refetch 82 'independent-review verdict' "$receipt"
 expect_exact_refetch_id 82 'independent-review verdict' "$receipt"
+expect_large_integral_refetch_id 82 'independent-review verdict' "$receipt"
 expect_cleanup_fault 82 'independent-review'
 expect_duplicate_refetch 82 'independent-review verdict' "$receipt"
 

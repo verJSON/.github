@@ -16,5 +16,8 @@ Malformed consumed branch-rule and ruleset-detail fields also leave admission
 unanswered, while readable empty, changed and undated rules retain their refusals.
 Wrong review-resource identities, citation execution failures and intermediate
 staging failures also remain unanswered rather than becoming cached refusals.
+Preserve exact, already-validated integral review IDs when reserializing decimal
+or exponent spellings, so readable withdrawals remain conclusive refusals even
+above the floating-point precision boundary.
 
 Part of [#2325](https://github.com/verJSON/.github/issues/2325).

@@ -393,7 +393,9 @@ if (not expected_id.is_finite() or expected_id != expected_id.to_integral_value(
     raise ValueError("expected the requested integer review id")
 # Keep the existing normalization and finite-number checks for the other fields.
 del review
-print(json.dumps(json.loads(body), allow_nan=False))
+normalized = json.loads(body)
+normalized["id"] = int(expected_id)
+print(json.dumps(normalized, allow_nan=False))
 ' "$live_review_file" "$citation_id" 2>/dev/null)" || {
   echo "::error::arb-consensus citation review $citation_id returned a malformed response"; exit 3;
 }
