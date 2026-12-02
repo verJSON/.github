@@ -2,12 +2,18 @@
 
 Architecture Review Board `verjson-ci-374-3b26786-20261202` reviewed [PR #374](https://github.com/verJSON/verjson-ci/pull/374) at `3b2678626ea6f52501803c8f9a2014b691081f9c` against `fa4e051c3bf0de61a77e963e03d79415a45ac6d5`. The original Renovate parent `cc684f6fa451365500896c200df309921de41cba` is preserved.
 
+## Citation export metadata correction
+
+This new publication corrects only the exported identifier format. In its canonical fence, `run_id` is the citation-compatible publication identifier `arb-verjson-ci-374-3b26786-20261202`. The `review_run_id` field preserves the original operational review label `verjson-ci-374-3b26786-20261202` used in the original review materials. Neither label is a structural field of the frozen ledger or charter. The SQLite round engine stores the fixed charter and slate digest, not an assigned textual run ID; it is not claimed to have used the publication identifier.
+
+The original unedited publication remains at https://github.com/verJSON/verjson-ci/pull/374#issuecomment-7335648748 with whole-file SHA-256 `45dab1ebeb6185c58e0161464a5071b6b1c44e4fb5c6c6e2156ca2da5ccb8c8b`. Its source head, charter, validated ledger, balloted slate, members, raw ballots, decision and every condition remain unchanged. The publication mapping changes the outer fence digest and this export's whole-file digest; it does not reuse the original gate digest. No model call, review round, approval or ratification was added. Exactly one of the original three rounds was reserved; two remain, without a new state file or budget reset. The canonical fence records the unchanged ledger and charter digests and the original private SQLite state digest.
+
 ## Decision
 
 All three independently verified frontier models accepted alignment C1 on common revision 1. The adopted ledger v3 validator exited 0 with board_consensus true, run_state_verified true and zero dissent. Delivery conditions remain pending: delivery_conditions_clear is false, next_action RUN_VERIFICATION. Approval concerns the prepared implementation; it does not lift a release hold or authorize publication.
 
 ```canonical-slate-json
-{"balloted_slate_sha256":"7f4b2d0d9ae1fc824ddb730a0ed71e54007ffc3826bf4adf16aca946b69b6567","base":"fa4e051c3bf0de61a77e963e03d79415a45ac6d5","delta_sha256":"4c134187a332cf7add3e5b3700ed33294e21897159d412a170d8a69e30b6eda3","head":"3b2678626ea6f52501803c8f9a2014b691081f9c","ledger_sha256":"71d91e5e77509a74a380bcaf4b47d0092e03c9b806d21637b807258e4d304617","packet_sha256":"4cc69dcc39e1e07a23102c32ad428e954dd097b8bd471fb5629aec91d8a650dd","pr":"VerJSON/verjson-ci#374","run_id":"verjson-ci-374-3b26786-20261202","status":"APPROVED","votes":{"claude-opus-5-5":"ACCEPT","gemini-4-neon":"ACCEPT","gpt-6.2-astra":"ACCEPT"}}
+{"balloted_slate_sha256":"7f4b2d0d9ae1fc824ddb730a0ed71e54007ffc3826bf4adf16aca946b69b6567","base":"fa4e051c3bf0de61a77e963e03d79415a45ac6d5","delta_sha256":"4c134187a332cf7add3e5b3700ed33294e21897159d412a170d8a69e30b6eda3","head":"3b2678626ea6f52501803c8f9a2014b691081f9c","ledger_sha256":"71d91e5e77509a74a380bcaf4b47d0092e03c9b806d21637b807258e4d304617","original_chair_record_sha256":"45dab1ebeb6185c58e0161464a5071b6b1c44e4fb5c6c6e2156ca2da5ccb8c8b","original_chair_record_url":"https://github.com/verJSON/verjson-ci/pull/374#issuecomment-7335648748","packet_sha256":"4cc69dcc39e1e07a23102c32ad428e954dd097b8bd471fb5629aec91d8a650dd","pr":"VerJSON/verjson-ci#374","review_charter_sha256":"6bfd58e4cdfd27b58e31c70828b6c6bb256a9386b9dd64b47f4ba066065af1a0","review_run_id":"verjson-ci-374-3b26786-20261202","review_run_id_kind":"original operational review label, not an engine-assigned ID","review_state_sha256":"6e1439fcf790ab9734f425c1be026ec0c779ea5b6f936842c6d176b9bc5e102b","run_id":"arb-verjson-ci-374-3b26786-20261202","status":"APPROVED","votes":{"claude-opus-5-5":"ACCEPT","gemini-4-neon":"ACCEPT","gpt-6.2-astra":"ACCEPT"}}
 ```
 
 ## Scope and canonical boundary
