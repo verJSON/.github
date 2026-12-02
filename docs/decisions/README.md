@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0361](0361-cloud-628-admission-consumer-arb/README.md) | 2026-12-02 | Archive the CLI-cloud native admission consumer board |
 | [0360](0360-ci-367-citable-export-companion/README.md) | 2026-12-02 | Archive the lockfile board's citable companion export |
 | [0359](0359-ci-374-cosign-qualification-arb/README.md) | 2026-12-02 | Archive the Cosign 3.1.6 qualification board |
 | [0358](0358-ci-367-lockfile-security-arb/README.md) | 2026-12-02 | Archive the lockfile security qualification board |
