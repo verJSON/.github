@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0359](0359-ci-374-cosign-qualification-arb/README.md) | 2026-12-02 | Archive the Cosign 3.1.6 qualification board |
 | [0358](0358-ci-367-lockfile-security-arb/README.md) | 2026-12-02 | Archive the lockfile security qualification board |
 | [0357](0357-cloud-627-fleet-runtime-docs-arb/README.md) | 2026-12-02 | Archive the fleet runtime documentation board |
 | [0356](0356-ci-363-npm-toolchain-arb/README.md) | 2026-12-02 | Archive the npm toolchain qualification board |
