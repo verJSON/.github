@@ -722,17 +722,8 @@ gated_checks="$admitted_checks"
 # UNEVALUABLE, which is the fail-open shape this script exists to prevent, so
 # the status is read off stderr and the permission cause is named outright.
 rules_err="$scratch/rules.err"
-# LOAD-BEARING: `set -o pipefail` at the top of this file is what makes the failure of
-# `gh` on the LEFT of this pipe reach the assignment at all. `jq -s add` succeeds on empty
-# input, so without pipefail this would take the success path, and -- worse -- a future
-# edit that treated its result as ungoverned would make it fail OPEN. Do not remove
-# pipefail, and do not rewrite this as a pipeline whose exit status comes from `jq`.
-#
-# `add` carries NO `// []` default, and that omission is the point: `//` treats `null` and
-# `false` as absent, so `add // []` turned a body of `null`, a body of `false`, and an
-# empty body all into `[]` -- indistinguishable below from a genuine empty rule list, and
-# reported with that arm's remedies. Those are exactly the bodies a proxy or a cached
-# error page produces. Preserving the shape is what lets the discriminator name it.
+# Pipefail preserves a failed `gh` exit even if some pages were read. Check each
+# page before combining them because jq's `add` otherwise ignores a `null` page.
 # The base ref is spent as ONE path segment of `rules/branches/<ref>`, so it is
 # percent-encoded in full: a `release/1.x` base ref travels as `release%2F1.x`.
 # Measured live on 2026-09-26 (#1470): `rules/branches/` resolves the same ruleset
@@ -743,7 +734,8 @@ rules_err="$scratch/rules.err"
 # here still fails closed below (an empty segment cannot read a ruleset).
 base_ref_path="$(jq -rn --arg r "$base_ref" '$r | @uri')"
 readonly base_ref_path
-rules_json="$(gh api --paginate "repos/$repo/rules/branches/$base_ref_path" </dev/null 2>"$rules_err" | jq -s 'add')"
+rules_json="$(gh api --paginate "repos/$repo/rules/branches/$base_ref_path" </dev/null 2>"$rules_err" | jq -cs '
+  if length > 0 and all(.[]; type == "array") then add else null end')"
 rules_rc=$?
 # Replay unconditionally, not only on failure. Capturing stderr to inspect the status
 # redirects it away from the caller on the SUCCESS path too, and a 200 can still carry a
@@ -760,6 +752,8 @@ if [ "$rules_rc" -ne 0 ]; then
   esac
   fault 1 "failed to read branch rules for $repo@$base_ref; cannot establish the required-check set"
 fi
+[ "$rules_json" != null ] \
+  || fault 1 "$repo@$base_ref returned a rules response that is not a JSON array on each page, so Gate A cannot establish a required set. Re-read repos/$repo/rules/branches/$base_ref_path directly and check for a proxy, a cached error body, or an API change."
 
 required="$scratch/required.json"
 jq -c '
@@ -780,16 +774,8 @@ required_count="$(jq 'length' <"$required")" \
 # itself is what is missing. So the two shapes are named separately (#1437). Both still fail
 # closed with exit 3; the taxonomy ADR 0184 fixed is deliberately not touched here.
 if [ "$required_count" -eq 0 ]; then
-  rule_count="$(jq 'if type == "array" then length else -1 end' <<<"$rules_json")" \
+  rule_count="$(jq 'length' <<<"$rules_json")" \
     || fault 1 "failed to count the rules returned for $repo@$base_ref"
-  # A body that is not a JSON array at all is a third shape again, and it is neither empty
-  # nor ungoverned: `jq -s add` preserves it and `.[]?` silently selects nothing from it,
-  # so it arrives here with a zero required set like the other two. Reporting it as either
-  # of them would name a remedy for a condition that is not the one observed. `null`,
-  # `false`, and an empty body reach this guard only because the `// []` default was
-  # removed above; with it they were reported as an empty rule list.
-  [ "$rule_count" -ge 0 ] \
-    || fault 3 "$repo@$base_ref returned a rules response that is not a JSON array, so Gate A cannot establish a required set from it and refuses rather than reading it as an empty one. This is a malformed or unexpected response shape, not evidence about the ref's governance: neither adding a ruleset nor changing the ref is the remedy. Re-read repos/$repo/rules/branches/$base_ref_path directly and check for a proxy, a cached error body, or an API change."
   if [ "$rule_count" -gt 0 ]; then
     # The fallback sits OUTSIDE the object filter on purpose: `objects | (.type // "?")`
     # drops non-objects before the default can apply, so an array of non-objects rendered
@@ -919,9 +905,9 @@ while IFS= read -r ruleset_id; do
   ruleset_raw="$scratch/ruleset-$ruleset_id.json"
   gh api "repos/$repo/rulesets/$ruleset_id" </dev/null >"$ruleset_raw" \
     || permission_fault "Gate W failed to read ruleset $ruleset_id of $repo, which dates its workflows rule" "Metadata" "contents"
-  jq -c --slurpfile acc "$rulesets" --arg id "$ruleset_id" '
-    if type == "object" and .id == ($id | tonumber) then
-      $acc[0] + { ($id): { updated_at: .updated_at,
+  jq -cs --slurpfile acc "$rulesets" --arg id "$ruleset_id" '
+    if length == 1 and (.[0] | type == "object" and .id == ($id | tonumber)) then
+      .[0] | $acc[0] + { ($id): { updated_at: .updated_at,
                            workflows: [ .rules[]? | select(type == "object" and .type == "workflows")
                                         | .parameters.workflows[]? ] } }
     else error("not the ruleset requested") end' \

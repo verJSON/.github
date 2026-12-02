@@ -589,7 +589,7 @@ expect "a refused ruleset read faults and names the repository Metadata grant" 1
 # id) dates nothing.
 for body in "$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" 1)" \
             "$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" "\"$RULESET_ID\"")" \
-            '[]' 'null' '"ruleset"'; do
+            '[]' 'null' '"ruleset"' ''; do
   reset_env
   RULESET_FIXTURE="$body"
   run

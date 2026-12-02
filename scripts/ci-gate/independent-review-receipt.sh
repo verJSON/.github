@@ -97,18 +97,45 @@ selected="$(select_privileged_candidate "$reviews")" || {
 review_id="$(cut -f1 <<<"$selected")"
 reviewer="$(cut -f2 <<<"$selected")"
 
-live_review="$(gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$review_id")" || {
+live_review_file="$(mktemp)" || exit 3
+trap 'rm -f "$live_review_file" || echo "::error::could not remove temporary independent-review response" >&2' EXIT
+gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$review_id" >"$live_review_file" 2>/dev/null || {
   echo "::error::could not re-fetch independent-review verdict $review_id"; exit 3;
 }
-jq -e --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SHA" \
+# Decode strictly before Bash or jq can discard raw NUL bytes.
+live_review="$(python3 -c '
+import json, sys
+with open(sys.argv[1], "rb") as response:
+    review = json.loads(response.read().decode("utf-8"))
+print(json.dumps(review, allow_nan=False))
+' "$live_review_file" 2>/dev/null)" || {
+  echo "::error::independent-review verdict $review_id returned a malformed response"; exit 3;
+}
+receipt_matches="$(jq -r --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SHA" \
   --arg login "$reviewer" --arg marker "$marker" '
-    .id == $id and
-    .state == "COMMENTED" and
-    .commit_id == $head and
-    .user.type == "User" and
-    .user.login == $login and
-    (.body | type == "string" and gsub("^\\s+|\\s+$"; "") == $marker)
-  ' <<<"$live_review" >/dev/null || {
+    if type != "object" or (.id | type != "number" or floor != .)
+        or (.state | type) != "string" or (.body | type) != "string"
+        or (has("commit_id") and has("user") | not)
+        or (.commit_id | type != "string" and type != "null")
+        or (.user | if . == null then false elif type != "object" then true
+            else (.login | type) != "string" or (.type | type) != "string" end) then
+      error("expected one pull request review object")
+    else
+      .id == $id and
+        .state == "COMMENTED" and
+        .commit_id == $head and
+        .user.type == "User" and
+        .user.login == $login and
+        (.body | type == "string" and gsub("^\\s+|\\s+$"; "") == $marker)
+    end
+  ' <<<"$live_review" 2>/dev/null)" || {
+  echo "::error::independent-review verdict $review_id returned a malformed response"; exit 3;
+}
+rm -f "$live_review_file" || {
+  echo "::error::could not remove temporary independent-review response"; exit 3;
+}
+trap - EXIT
+[ "$receipt_matches" = true ] || {
     echo "::error::latest independent-review verdict is edited, withdrawn, dismissed, or not approving"; exit 1;
   }
 

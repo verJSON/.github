@@ -359,21 +359,48 @@ IFS=$'\t' read -r computed_digest archived_run_id <<<"$slate_verify_out"
   || { echo "::error::arb-consensus archive slate digest $computed_digest does not match citation digest $slate_digest"; exit 1; }
 
 # Re-fetch the citation review to prove it was not edited after listing.
-live="$(gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$citation_id")" || {
+live_review_file="$(mktemp)" || exit 3
+trap 'rm -f "$live_review_file" || echo "::error::could not remove temporary arb-consensus response" >&2' EXIT
+gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$citation_id" >"$live_review_file" 2>/dev/null || {
   echo "::error::could not re-fetch arb-consensus citation review $citation_id"
+  exit 3
+}
+live_review="$(python3 -c '
+import json, sys
+with open(sys.argv[1], "rb") as response:
+    review = json.loads(response.read().decode("utf-8"))
+print(json.dumps(review, allow_nan=False))
+' "$live_review_file" 2>/dev/null)" || {
+  echo "::error::arb-consensus citation review $citation_id returned a malformed response"; exit 3;
+}
+citation_matches="$(jq -r --argjson id "$citation_id" --arg head "$EXPECTED_HEAD_SHA" \
+  --arg login "$citation_login" --arg body "$citation_body" '
+    if type != "object" or (.id | type != "number" or floor != .)
+        or (.state | type) != "string" or (.body | type) != "string"
+        or (has("commit_id") and has("user") | not)
+        or (.commit_id | type != "string" and type != "null")
+        or (.user | if . == null then false elif type != "object" then true
+            else (.login | type) != "string" or (.type | type) != "string" end) then
+      error("expected one pull request review object")
+    else
+      .id == $id and
+        .state == "COMMENTED" and
+        .commit_id == $head and
+        .user.type == "User" and
+        .user.login == $login and
+        (.body | type == "string" and gsub("^\\s+|\\s+$"; "") == $body)
+    end
+  ' <<<"$live_review" 2>/dev/null)" || {
+    echo "::error::arb-consensus citation review $citation_id returned a malformed response"
+    exit 3
+  }
+rm -f "$live_review_file" || {
+  echo "::error::could not remove temporary arb-consensus response"; exit 3;
+}
+trap - EXIT
+[ "$citation_matches" = true ] || {
+  echo "::error::arb-consensus citation review $citation_id is edited, withdrawn, dismissed, or not approving"
   exit 1
 }
-jq -e --argjson id "$citation_id" --arg head "$EXPECTED_HEAD_SHA" \
-  --arg login "$citation_login" --arg body "$citation_body" '
-    .id == $id and
-    .state == "COMMENTED" and
-    .commit_id == $head and
-    .user.type == "User" and
-    .user.login == $login and
-    (.body | type == "string" and gsub("^\\s+|\\s+$"; "") == $body)
-  ' <<<"$live" >/dev/null || {
-    echo "::error::arb-consensus citation review $citation_id is edited, withdrawn, dismissed, or not approving"
-    exit 1
-  }
 
 printf '%s\t%s\t%s\t%s\n' "$citation_id" "$citation_login" "$run_id" "$slate_digest"

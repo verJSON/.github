@@ -105,7 +105,14 @@ case "$args" in
   *"/pulls/$PR/reviews/"[0-9]*)
     id="$(sed -n 's|.*/reviews/\([0-9][0-9]*\).*|\1|p' <<<"$args")"
     [ -n "$id" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-    [ "$id" != "${FAIL_REVIEW_REFETCH_ID:-}" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+    [ "$id" != "${FAIL_REVIEW_REFETCH_ID:-}" ] || {
+      echo "gh: simulated review read error (HTTP ${FAIL_REVIEW_REFETCH_HTTP:-502})" >&2; exit 1;
+    }
+    if [ "$id" = "${REVIEW_REFETCH_ID:-}" ]; then
+      printf '%s\n' "$REVIEW_REFETCH_BODY"
+      [ "${REVIEW_REFETCH_NUL:-0}" -eq 0 ] || printf '\0'
+      exit 0
+    fi
     # Prefer the active reviews fixture (may include citation + receipt).
     jq -ce --argjson id "$id" '
       (if type == "array" then . else [] end) as $rows
@@ -120,6 +127,17 @@ case "$args" in
 esac
 GH
 chmod +x "$tmp/bin/gh"
+REAL_RM="$(command -v rm)"
+export REAL_RM
+cat >"$tmp/bin/rm" <<'RM'
+#!/usr/bin/env bash
+if [ -n "${FAIL_RAW_REVIEW_CLEANUP_ID:-}" ] && [ "$#" -eq 2 ] && [ "$1" = -f ] && [ -f "$2" ] \
+  && jq -e --argjson id "$FAIL_RAW_REVIEW_CLEANUP_ID" 'type == "object" and .id == $id' "$2" >/dev/null 2>&1; then
+  exit 1
+fi
+exec "$REAL_RM" "$@"
+RM
+chmod +x "$tmp/bin/rm"
 export PATH="$tmp/bin:$PATH" CALLS="$tmp/calls" REVIEW_LIST_CALLS="$tmp/review-list-calls" PR HEAD_SHA ARCHIVE_B64
 
 check_run() { # id name suite
@@ -158,6 +176,8 @@ reset_env() { # [target-repo]
   : >"$CALLS"
   printf '0\n' >"$REVIEW_LIST_CALLS"
   unset LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
+  unset FAIL_REVIEW_REFETCH_HTTP REVIEW_REFETCH_ID REVIEW_REFETCH_BODY REVIEW_REFETCH_NUL
+  unset FAIL_RAW_REVIEW_CLEANUP_ID
   export REVIEWER_ROLE=maintain
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"},\"author\":{\"login\":\"delivery-author\"}}"
   export RULES_FIXTURE="[$status_rule,$arm_rule]"
@@ -176,6 +196,56 @@ run() {
 expect() { # label expected-rc needle
   if [ "$RC" -eq "$2" ] && grep -qF -- "$3" <<<"$OUT"; then pass "$1"
   else fail "$1 (rc=$RC, output: $OUT)"; fi
+}
+
+expect_unreadable_refetch() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" index
+  local shapes=(empty whitespace invalid-json array error-object multiple-values)
+  local bodies=('' $' \t\n ' '{' '[]' '{"message":"Not Found"}' "$valid_review"$'\nnull')
+  for index in "${!shapes[@]}"; do
+    reset_env
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY="${bodies[index]}"
+    run
+    expect "a ${shapes[index]} $description response leaves Gate R unevaluated" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+  done
+  reset_env
+  export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY="$valid_review" REVIEW_REFETCH_NUL=1
+  run
+  expect "a NUL-suffixed $description response leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+}
+
+expect_typed_refetch() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" mutation
+  for mutation in '.body=null' '.body={}' '.body=false' '.body=[]' \
+    '.commit_id={}' '.commit_id=false' '.commit_id=[]' '.user={}' '.user=false' '.user=[]' \
+    '.user.login=7' '.user.type={}' '.id+=0.5'; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(jq -c "$mutation" <<<"$valid_review")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a $description response with $mutation leaves Gate R unevaluated" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+  done
+  for mutation in '.commit_id=null' '.user=null'; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(jq -c "$mutation" <<<"$valid_review")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a $description response with permitted $mutation refuses admission" 6 \
+      'is edited, withdrawn, dismissed, or not approving'
+  done
+}
+
+expect_cleanup_fault() { # review-id review-description
+  reset_env
+  mkdir -p "$tmp/cleanup-case"
+  export FAIL_RAW_REVIEW_CLEANUP_ID="$1"
+  TMPDIR="$tmp/cleanup-case" run
+  expect "a local $2 cleanup failure leaves Gate R unevaluated" 1 \
+    "could not remove temporary $2 response"
+  "$REAL_RM" -rf "$tmp/cleanup-case"
 }
 
 # --- absent ---------------------------------------------------------------------
@@ -215,6 +285,25 @@ REVIEWS_FIXTURE="[$receipt]"
 run
 expect "a valid ADR 0202 marker without a preceding arb-consensus citation fails Gate R" 6 \
   "an exact-head preceding arb-consensus citation COMMENT is required before autonomous merge"
+
+for http in 502 404; do
+  reset_env
+  export FAIL_REVIEW_REFETCH_ID=81 FAIL_REVIEW_REFETCH_HTTP="$http"
+  run
+  expect "HTTP $http on the cited review re-fetch leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch arb-consensus citation review 81"
+done
+
+expect_unreadable_refetch 81 'arb-consensus citation review' "$citation"
+expect_typed_refetch 81 'arb-consensus citation review' "$citation"
+expect_cleanup_fault 81 'arb-consensus'
+
+reset_env
+REVIEW_REFETCH_BODY="$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User 'Edited citation')"
+export REVIEW_REFETCH_ID=81 REVIEW_REFETCH_BODY
+run
+expect "a readable review with edited citation content fails Gate R" 6 \
+  "arb-consensus citation review 81 is edited, withdrawn, dismissed, or not approving"
 
 # Archive must carry a recomputable canonical-slate-json fence (fail closed; #2189).
 reset_env
@@ -802,6 +891,17 @@ export FAIL_REVIEW_REFETCH_ID=82
 run
 expect "an unreadable selected receipt leaves Gate R unevaluated and names the re-fetch" 1 \
   "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch independent-review verdict 82"
+
+expect_unreadable_refetch 82 'independent-review verdict' "$receipt"
+expect_typed_refetch 82 'independent-review verdict' "$receipt"
+expect_cleanup_fault 82 'independent-review'
+
+reset_env
+REVIEW_REFETCH_BODY="$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer User '')"
+export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
+run
+expect "a readable review with withdrawn receipt content fails Gate R" 6 \
+  "latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
 
 # Only the revalidating listing fails: the receipt was found, but nothing proves that no
 # later verdict superseded it.

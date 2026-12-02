@@ -400,22 +400,21 @@ RULES_FIXTURE='[]'
 run
 expect "an empty rules response is refused without being attributed to an ungoverned ref" 3 "returned an EMPTY rule list"
 
-reset_env
-RULES_FIXTURE='"not-an-array"'
-run
-expect "a malformed rules response is named as a bad shape, not as an empty or ungoverned one" 3 "is not a JSON array"
-
 # `null`, `false`, and an empty body are non-arrays too, and they are the ones a proxy or
 # a cached error page actually produces. They must not be reported as an EMPTY rule list:
 # that arm's remedies are "add a ruleset" and "fix the ref", and neither is the remedy for
 # a body that never described the ref's governance at all.
-for body in 'null' 'false' ''; do
+for body in '"not-an-array"' 'null' 'false' ''; do
   reset_env
   RULES_FIXTURE="$body"
   run
-  expect "a ${body:-empty} rules body is named as a bad shape rather than an empty rule list" \
-    3 "is not a JSON array"
+  expect "branch-rules response '${body:-<empty>}' leaves Gate A unevaluated" 1 "is not a JSON array"
 done
+
+reset_env
+RULES_FIXTURE="$rules_bound"$'\nnull'
+run
+expect "a malformed branch-rules page after a valid page leaves Gate A unevaluated" 1 "is not a JSON array"
 
 # An array whose entries are not objects is still an array, so it lands in the populated
 # arm and its sentence promises the rule types that were read. The sentence must not come
