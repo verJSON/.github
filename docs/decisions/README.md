@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0351](0351-cloud-637-ubuntu-bootstrap-arb/README.md) | 2026-12-02 | Archive the CLI-cloud Ubuntu bootstrap board |
 | [0350](0350-cloud-638-preview-stream-arb/README.md) | 2026-12-02 | Archive the CLI-cloud preview event-stream board |
 | [0349](0349-cli-446-seal-token-lifecycle-arb/README.md) | 2026-12-02 | Archive the CLI seal-token lifecycle board |
 | [0348](0348-ci-360-origin-adapter-arb/README.md) | 2026-12-02 | Archive the CI registration-adapter origin board |
