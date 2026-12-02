@@ -19,5 +19,7 @@ staging failures also remain unanswered rather than becoming cached refusals.
 Preserve exact, already-validated integral review IDs when reserializing decimal
 or exponent spellings, so readable withdrawals remain conclusive refusals even
 above the floating-point precision boundary.
+Declare the unchanged raw-rule validator before branch-path encoding so the
+existing static URI guard can see the encoding proof at the rules lookup.
 
 Part of [#2325](https://github.com/verJSON/.github/issues/2325).

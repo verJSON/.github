@@ -721,19 +721,6 @@ gated_checks="$admitted_checks"
 # token. Gate A is not merely failed when this read is refused -- it is
 # UNEVALUABLE, which is the fail-open shape this script exists to prevent, so
 # the status is read off stderr and the permission cause is named outright.
-rules_err="$scratch/rules.err"
-# Pipefail preserves a failed `gh` exit even if some pages were read. Check each
-# page before combining them because jq's `add` otherwise ignores a `null` page.
-# The base ref is spent as ONE path segment of `rules/branches/<ref>`, so it is
-# percent-encoded in full: a `release/1.x` base ref travels as `release%2F1.x`.
-# Measured live on 2026-09-26 (#1470): `rules/branches/` resolves the same ruleset
-# for `release%2F2026.09` and `release/2026.09`, so the path form is the strictly
-# safer spelling, and it is the one every other `rules/branches/` reader here uses.
-# Keep this assignment bare (no `|| fault` guard, no continuation): the URI-encoding
-# scan recognizes the encoder only in this exact single-line shape, and a jq failure
-# here still fails closed below (an empty segment cannot read a ruleset).
-base_ref_path="$(jq -rn --arg r "$base_ref" '$r | @uri')"
-readonly base_ref_path
 # Check raw numeric tokens before using jq-normalized rule identities.
 # Keep shape, optional-field, and other value checks in jq below.
 check_rule_ids() { # raw-file [expected-ruleset-id]
@@ -800,6 +787,19 @@ while offset < len(raw):
                 sys.exit(4)
 PY
 }
+rules_err="$scratch/rules.err"
+# Pipefail preserves a failed `gh` exit even if some pages were read. Check each
+# page before combining them because jq's `add` otherwise ignores a `null` page.
+# The base ref is spent as ONE path segment of `rules/branches/<ref>`, so it is
+# percent-encoded in full: a `release/1.x` base ref travels as `release%2F1.x`.
+# Measured live on 2026-09-26 (#1470): `rules/branches/` resolves the same ruleset
+# for `release%2F2026.09` and `release/2026.09`, so the path form is the strictly
+# safer spelling, and it is the one every other `rules/branches/` reader here uses.
+# Keep this assignment bare (no `|| fault` guard, no continuation): the URI-encoding
+# scan recognizes the encoder only in this exact single-line shape, and a jq failure
+# here still fails closed below (an empty segment cannot read a ruleset).
+base_ref_path="$(jq -rn --arg r "$base_ref" '$r | @uri')"
+readonly base_ref_path
 rules_raw="$scratch/rules.raw"
 rules_json="$(gh api --paginate "repos/$repo/rules/branches/$base_ref_path" </dev/null 2>"$rules_err" |
   tee "$rules_raw" | jq -cs '
