@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0365](0365-cli-449-proxy-client-kit-arb/README.md) | 2026-12-02 | Archive the shared proxy client kit board |
 | [0364](0364-cli-450-nexus-boundary-arb/README.md) | 2026-12-02 | Archive the Nexus bootstrap boundary board |
 | [0363](0363-cloud-632-node-types-qualification-arb/README.md) | 2026-12-02 | Archive the Cloud Node declaration board |
 | [0362](0362-ci-375-node-types-qualification-arb/README.md) | 2026-12-02 | Archive the GitLab mirror Node declaration board |
