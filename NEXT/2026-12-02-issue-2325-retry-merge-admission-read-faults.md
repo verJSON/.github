@@ -14,5 +14,7 @@ a withdrawal, preserving legitimate nullable identity fields as readable refusal
 Local response-file cleanup failures also remain eligible for retry.
 Malformed consumed branch-rule and ruleset-detail fields also leave admission
 unanswered, while readable empty, changed and undated rules retain their refusals.
+Wrong review-resource identities, citation execution failures and intermediate
+staging failures also remain unanswered rather than becoming cached refusals.
 
 Part of [#2325](https://github.com/verJSON/.github/issues/2325).

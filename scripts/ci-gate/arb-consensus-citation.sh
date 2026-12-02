@@ -382,7 +382,7 @@ print(json.dumps(review, allow_nan=False))
 }
 citation_matches="$(jq -r --argjson id "$citation_id" --arg head "$EXPECTED_HEAD_SHA" \
   --arg login "$citation_login" --arg body "$citation_body" '
-    if type != "object" or (.id | type != "number" or floor != .)
+    if type != "object" or (.id | type != "number" or floor != .) or .id != $id
         or (.state | type) != "string" or (.body | type) != "string"
         or (has("commit_id") and has("user") | not)
         or (.commit_id | type != "string" and type != "null")
@@ -390,8 +390,7 @@ citation_matches="$(jq -r --argjson id "$citation_id" --arg head "$EXPECTED_HEAD
             else (.login | type) != "string" or (.type | type) != "string" end) then
       error("expected one pull request review object")
     else
-      .id == $id and
-        .state == "COMMENTED" and
+      .state == "COMMENTED" and
         .commit_id == $head and
         .user.type == "User" and
         .user.login == $login and

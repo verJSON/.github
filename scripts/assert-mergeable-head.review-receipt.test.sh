@@ -220,7 +220,7 @@ expect_typed_refetch() { # review-id review-description valid-review-json
   local review_id="$1" description="$2" valid_review="$3" mutation
   for mutation in '.body=null' '.body={}' '.body=false' '.body=[]' \
     '.commit_id={}' '.commit_id=false' '.commit_id=[]' '.user={}' '.user=false' '.user=[]' \
-    '.user.login=7' '.user.type={}' '.id+=0.5'; do
+    '.user.login=7' '.user.type={}' '.id+=0.5' '.id+=100'; do
     reset_env
     REVIEW_REFETCH_BODY="$(jq -c "$mutation" <<<"$valid_review")"
     export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
@@ -928,6 +928,69 @@ export FAIL_REVIEW_LIST_AT=2
 run
 expect "an unreadable revalidating review listing leaves Gate R unevaluated" 1 \
   "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not list the reviews of $REPO#$PR"
+
+# --- citation companion contract ---------------------------------------------------
+run_with_citation_companion() { # companion-status-or-missing [staging-fault]
+  local fixture="$tmp/citation-companion"
+  "$REAL_RM" -rf "$fixture"
+  mkdir -p "$fixture/ci-gate"
+  cp "$script" "$fixture/assert-mergeable-head.sh"
+  cp "$here/ci-gate/independent-review-receipt.sh" "$fixture/ci-gate/"
+  if [ "$1" != missing ]; then
+    printf '#!/usr/bin/env bash\nexit %s\n' "$1" >"$fixture/ci-gate/arb-consensus-citation.sh"
+  fi
+  cat >"$fixture/staging-env.sh" <<'STAGING'
+if [ "${0##*/}" = independent-review-receipt.sh ]; then
+  mktemp() {
+    if [ ! -f "$CITATION_FIXTURE/raw-started" ]; then
+      : >"$CITATION_FIXTURE/raw-started"
+      command mktemp "$@"
+    else
+      if [ "$STAGING_FAULT" = create ]; then return 1; fi
+      : >"$CITATION_FIXTURE/staged-reviews"
+      builtin printf '%s\n' "$CITATION_FIXTURE/staged-reviews"
+    fi
+  }
+  printf() {
+    if [ "$STAGING_FAULT" = write ] && [ "$#" -eq 2 ] && [ "$1" = '%s\n' ] \
+      && [ "$2" = "${latest_reviews-}" ]; then return 1; fi
+    builtin printf "$@"
+  }
+  rm() {
+    if [ "$STAGING_FAULT" = remove ] && [ "$#" -eq 2 ] && [ "$2" = "$CITATION_FIXTURE/staged-reviews" ]; then
+      return 1
+    fi
+    command rm "$@"
+  }
+fi
+STAGING
+  OUT="$(CITATION_FIXTURE="$fixture" STAGING_FAULT="${2:-}" BASH_ENV="$fixture/staging-env.sh" \
+    bash "$fixture/assert-mergeable-head.sh" "$REPO" "$PR" 2>&1)"
+  RC=$?
+}
+
+reset_env
+run_with_citation_companion missing
+expect "a missing citation companion leaves Gate R unevaluated" 1 "citation verifier $tmp/citation-companion/ci-gate/arb-consensus-citation.sh is missing"
+
+for status in 2 126 127 137; do
+  reset_env
+  run_with_citation_companion "$status"
+  expect "an undocumented citation companion status $status leaves Gate R unevaluated" 1 \
+    "citation verifier exited with unexpected status $status"
+done
+
+for operation in create write remove; do
+  reset_env
+  run_with_citation_companion 1 "$operation"
+  expect "a citation review staging $operation failure leaves Gate R unevaluated before companion refusal is mapped" 1 \
+    "could not $operation temporary citation review inventory"
+done
+
+reset_env
+run_with_citation_companion 1
+expect "a documented citation companion refusal still refuses admission" 6 \
+  "an exact-head preceding arb-consensus citation COMMENT is required"
 
 # --- verifier contract -------------------------------------------------------------
 # Gate R trusts only the verifier's documented results: 0 with a well-formed result

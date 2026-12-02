@@ -333,6 +333,13 @@ string body still refuses admission. These boundaries follow GitHub's
 `pull-request-review` schema at `github/rest-api-description` commit
 `2ffaf02fb335954c9f580adf4b92df39505123e3`.
 
+The exact-review endpoint must return the requested review ID. A different ID
+does not establish a policy observation about that resource and is an evaluation
+fault, even if its other fields have valid types. Missing citation-verifier
+artifacts, abnormal verifier exits and intermediate review-list input staging
+failures are also faults. Only the companion's documented refusal exit may become
+a policy refusal; cleanup must not overwrite an execution fault.
+
 The branch-rules endpoint must return array pages, including legitimate empty
 arrays; every page is validated before flattening. Rule records and consumed
 required-check and workflow fields must be readable before a valid empty set can

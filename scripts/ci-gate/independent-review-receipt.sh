@@ -11,7 +11,8 @@
 # whose entire trimmed body is the canonical approval marker, and a second read finds
 # no later verdict. Every failure prints one `::error::` line naming its reason and
 # exits non-zero. Exit 1 means no valid receipt. Exit 3 means a review listing, the
-# selected review, or a reviewer permission could not be read. Gate R reports status 3
+# selected review, or a reviewer permission could not be read, or the citation
+# verifier could not be evaluated. Gate R reports status 3
 # as an evaluation fault (exit 1), and the terminal workflow blocks on either status.
 # Exit 2 is a malformed argument. Needs a token that can read pull-request reviews
 # and collaborator permission (GH_TOKEN).
@@ -120,7 +121,7 @@ print(json.dumps(review, allow_nan=False))
 }
 receipt_matches="$(jq -r --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SHA" \
   --arg login "$reviewer" --arg marker "$marker" '
-    if type != "object" or (.id | type != "number" or floor != .)
+    if type != "object" or (.id | type != "number" or floor != .) or .id != $id
         or (.state | type) != "string" or (.body | type) != "string"
         or (has("commit_id") and has("user") | not)
         or (.commit_id | type != "string" and type != "null")
@@ -128,8 +129,7 @@ receipt_matches="$(jq -r --argjson id "$review_id" --arg head "$EXPECTED_HEAD_SH
             else (.login | type) != "string" or (.type | type) != "string" end) then
       error("expected one pull request review object")
     else
-      .id == $id and
-        .state == "COMMENTED" and
+      .state == "COMMENTED" and
         .commit_id == $head and
         .user.type == "User" and
         .user.login == $login and
@@ -161,31 +161,37 @@ latest_selected="$(select_privileged_candidate "$latest_reviews")" || {
 # ADR 0271 / #2184: marker bytes stay digest-free; a preceding COMMENT must cite
 # ARB run id + slate digest and verify against an archived chair/ledger locator.
 citation_verifier="$(dirname "${BASH_SOURCE[0]}")/arb-consensus-citation.sh"
-[ -x "$citation_verifier" ] || [ -f "$citation_verifier" ] \
-  || { echo "::error::arb-consensus citation verifier $citation_verifier is missing"; exit 1; }
-reviews_tmp="$(mktemp)"
-printf '%s\n' "$latest_reviews" >"$reviews_tmp"
+[[ -f "$citation_verifier" && -r "$citation_verifier" ]] \
+  || { echo "::error::arb-consensus citation verifier $citation_verifier is missing or unreadable"; exit 3; }
+reviews_tmp="$(mktemp)" || { echo "::error::could not create temporary citation review inventory"; exit 3; }
+trap 'rm -f "$reviews_tmp" || true' EXIT
+printf '%s\n' "$latest_reviews" >"$reviews_tmp" \
+  || { echo "::error::could not write temporary citation review inventory"; exit 3; }
 citation_status=0
 citation_out="$(bash "$citation_verifier" "$TARGET_REPO" "$PR_NUMBER" "$EXPECTED_HEAD_SHA" \
   "$review_id" "$reviews_tmp" 2>&1)" || citation_status=$?
-rm -f "$reviews_tmp"
+rm -f "$reviews_tmp" || { echo "::error::could not remove temporary citation review inventory"; exit 3; }
+trap - EXIT
 case "$citation_status" in
   0)
     # Surface a lane notice (ADR 0309) that would otherwise be discarded with the output.
     grep '^::notice::' <<<"$citation_out" >&2 || true
     ;;
-  3)
-    # Preserve the companion's ::error:: line for Gate R's receipt_reason.
-    printf '%s\n' "$citation_out" >&2
-    exit 3
+  1|3)
+    citation_reason="$(sed -n 's/^::error:://p' <<<"$citation_out" | tail -n 1)" || citation_reason=""
+    if [ -z "$citation_reason" ]; then
+      if [ "$citation_status" -eq 1 ]; then
+        citation_reason="an exact-head preceding arb-consensus citation COMMENT is required before autonomous merge"
+      else
+        citation_reason="arb-consensus citation verifier could not evaluate the review"
+      fi
+    fi
+    printf '::error::%.3000s\n' "$citation_reason" >&2
+    exit "$citation_status"
     ;;
   *)
-    if grep -q '^::error::' <<<"$citation_out"; then
-      printf '%s\n' "$citation_out" >&2
-    else
-      echo "::error::an exact-head preceding arb-consensus citation COMMENT is required before autonomous merge" >&2
-    fi
-    exit 1
+    echo "::error::arb-consensus citation verifier exited with unexpected status $citation_status"
+    exit 3
     ;;
 esac
 
