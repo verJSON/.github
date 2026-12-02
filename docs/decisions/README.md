@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0356](0356-ci-363-npm-toolchain-arb/README.md) | 2026-12-02 | Archive the npm toolchain qualification board |
 | [0355](0355-selected-review-read-fault-arb/README.md) | 2026-12-02 | Archive the selected receipt read fault board |
 | [0354](0354-runners-283-sweep-caller-arb/README.md) | 2026-12-02 | Archive the runner sweep caller board |
 | [0353](0353-ci-376-sweep-caller-arb/README.md) | 2026-12-02 | Archive the CI merge admission caller board |
