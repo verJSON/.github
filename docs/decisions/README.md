@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0377](0377-github-public-trusted-event-policy/README.md) | 2026-12-03 | Repository-local trusted Actions event policy |
 | [0376](0376-workforce-access-scoped-architecture-review/README.md) | 2026-12-02 | Archive the scoped workforce access architecture review |
 | [0375](0375-dispatch-discovery-source-arb/README.md) | 2026-12-02 | Archive the dispatch-discovery source board |
 | [0370](0370-unrwly-470-host-secrets-arb/README.md) | 2026-12-02 | Archive the UNRWLY host-secrets source board |
