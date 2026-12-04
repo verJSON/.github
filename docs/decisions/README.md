@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0382](0382-authn-384-source-arb/README.md) | 2026-12-04 | Archive the authn PostgreSQL boundary source review |
 | [0380](0380-explicit-public-event-policy-candidate/README.md) | 2026-12-04 | Explicit public event policy candidate |
 | [0379](0379-github-public-trusted-event-policy-delta/README.md) | 2026-12-04 | Repository-local policy consolidation delta |
 | [0377](0377-github-public-trusted-event-policy/README.md) | 2026-12-03 | Repository-local trusted Actions event policy |
