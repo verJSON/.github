@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0379](0379-github-public-trusted-event-policy-delta/README.md) | 2026-12-04 | Repository-local policy consolidation delta |
 | [0377](0377-github-public-trusted-event-policy/README.md) | 2026-12-03 | Repository-local trusted Actions event policy |
 | [0376](0376-workforce-access-scoped-architecture-review/README.md) | 2026-12-02 | Archive the scoped workforce access architecture review |
 | [0375](0375-dispatch-discovery-source-arb/README.md) | 2026-12-02 | Archive the dispatch-discovery source board |
