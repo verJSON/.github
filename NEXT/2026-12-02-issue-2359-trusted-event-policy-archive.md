@@ -1,6 +1,7 @@
 ---
 date: 2026-12-02
 issue: 2359
+impact: patch
 title: Trusted event policy archive
 ---
 
