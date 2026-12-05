@@ -320,3 +320,71 @@ The Gate R fixture injects HTTP 502 only on the selected review's re-fetch.
 It observed exit `6` before the correction and now requires exit `1` with the
 failed review ID in the diagnostic. The existing malformed and dismissed
 receipt fixtures still require exit `6`.
+
+### 2026-12-02: Successful reads must contain a typed, complete response
+
+The same unanswered-read boundary applies to HTTP-success payloads. Both the
+selected receipt and preceding citation re-fetch validate their raw response
+before Bash string normalization. Empty, whitespace-only, invalid, multiple-value
+or bodies containing raw NUL bytes, duplicate JSON members and malformed consumed fields are evaluation faults,
+not durable refusals. The required review body is a string; nullable `commit_id`
+and `user` remain legitimate readable withdrawals. A changed, dismissed or empty
+string body still refuses admission. These boundaries follow GitHub's
+`pull-request-review` schema at `github/rest-api-description` commit
+`2ffaf02fb335954c9f580adf4b92df39505123e3`.
+
+The exact-review endpoint must return the requested review ID. A different ID
+does not establish a policy observation about that resource and is an evaluation
+fault, even if its other fields have valid types. Missing citation-verifier
+artifacts, abnormal verifier exits and intermediate review-list input staging
+failures are also faults. Only the companion's documented refusal exit may become
+a policy refusal; cleanup must not overwrite an execution fault.
+
+The branch-rules endpoint must return array pages, including legitimate empty
+arrays; every page is validated before flattening. Rule records and consumed
+required-check and workflow fields must be readable before a valid empty set can
+refuse admission. A ruleset-detail read must contain a matching object with
+readable provided rule and change-time fields before Gate W can interpret it.
+Legitimate omitted fields, undated strings and changed rules retain the existing
+policy outcomes. Unreadable consumed rules evidence leaves admission unanswered
+under ADR 0260. No sweep setting changes.
+
+### 2026-12-02 amendment — Keep numeric rules evidence exact
+
+The raw rules validator accepts consumed numeric IDs only within the safe
+integer range from `-9007199254740991` through `9007199254740991`. At that
+boundary, jq can use binary64 numbers without collapsing two accepted IDs into
+one. The check covers required-check integration IDs, workflow ruleset IDs,
+ruleset detail IDs, and workflow repository IDs in both reads. It compares raw
+numeric values before any of those IDs is used in a metadata request or
+comparison. Existing schema rules still decide which fields may be omitted or
+null.
+
+The Gate W fixture at PR #2345 reproduced an adjacent-ID metadata lookup that
+matched the wrong ruleset. The regression requires an evaluation fault before
+the lookup and exercises a successful lookup at the largest safe ID. Gate A
+also exercises inputs immediately outside each end of the range.
+
+### 2026-12-02 amendment — Use a single ruleset ID spelling
+
+jq 1.7.1 can preserve a decimal or exponent spelling of an integral JSON
+number. A ruleset request and its detail inventory key both need the same
+decimal digits. Gate W computes the integer representation once, after the
+raw safe-integer and workflow shape checks, and uses it in both places. The
+detail ID must still equal the requested ID numerically.
+
+The Gate W fixture serves details only at the exact digit-only request. It
+exercises decimal and exponent spellings separately in the branch rule and
+detail response, using an ordinary ID and the largest safe ID on jq 1.6 and
+1.7.1.
+The Gate R suite reproduces the raw-NUL false admission and malformed-type
+refusals, then requires fault exit `1` for both review endpoints while retaining
+refusal exit `6` for schema-permitted nulls and withdrawn content.
+Local response-file cleanup failures are also evaluation faults and name the
+failed cleanup, rather than leaving a durable refusal for an I/O failure.
+
+This bounded correction does not complete review-list pagination validation,
+strict raw-byte validation of branch-rules bodies, or binding evaluation records
+to the exact responses read. Those residuals remain tracked under #2325. Local
+fixtures establish the changed boundaries; they do not qualify hosted producer
+or terminal behavior.

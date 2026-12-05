@@ -1010,3 +1010,21 @@ classified as refusals).
 `python3 scripts/ci-gate/merge-admission-outage.test.py`, all in the `merge-gate` group.
 The fingerprint was read twice, a minute apart, for six live open heads in `verjson-ci`
 and this repository, and was identical each time.
+
+## 2026-12-02 correction — Retry failed citation and rules reads on the next sweep
+
+The assertion exits `1` when the cited review cannot be re-fetched, either review
+re-fetch lacks a single readable review object, a branch-rules response lacks an
+array on any page, or a Gate W ruleset detail response is empty. A failed Gate W
+ruleset API call already exits `1`. The sweep leaves no evaluation record for
+these faults. A readable review with changed citation content or a withdrawn
+receipt still exits `6`. A valid empty branch-rule list and an unmet required
+workflow rule still exit `3`.
+
+The assertion fixtures in the `merge-gate` group exercise HTTP 502 and 404 on the
+cited review, empty and malformed responses to both review re-fetches, a malformed
+page after a valid rules page, and an empty ruleset detail. The edited citation,
+withdrawn receipt, empty rule list, and required-workflow refusal fixtures retain
+their existing exit codes.
+[Issue #2325](https://github.com/verJSON/.github/issues/2325) also tracks binding
+the sweep record to the exact responses read by the assertion.

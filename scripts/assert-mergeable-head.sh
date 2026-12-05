@@ -112,7 +112,7 @@
 #   3  Gate A failed (required contexts absent, misattributed, pending, or not passing),
 #      or Gate W failed (a required workflow's run absent, unbound, stale, ambiguous,
 #      undated, cancelled without a same-workflow successor, or not successful; a
-#      workflows rule changed between reads, unreadable, or sharing a path). Each Gate W
+#      workflows rule with an empty list, changed between reads, or sharing a path). Each Gate W
 #      refusal ends with the runbook's recovery for every reason it names.
 #   4  Gate B failed (the head was deferred; nothing on it was verified)
 #   5  Gate C failed (some other check is pending or non-passing)
@@ -721,18 +721,75 @@ gated_checks="$admitted_checks"
 # token. Gate A is not merely failed when this read is refused -- it is
 # UNEVALUABLE, which is the fail-open shape this script exists to prevent, so
 # the status is read off stderr and the permission cause is named outright.
+# Check raw numeric tokens before using jq-normalized rule identities.
+# Keep shape, optional-field, and other value checks in jq below.
+check_rule_ids() { # raw-file [expected-ruleset-id]
+  python3 - "$@" <<'PY'
+import json
+import re
+import sys
+from decimal import Decimal, DecimalException
+
+# Adjacent IDs must stay distinct when jq represents numbers as binary64.
+MAX_SAFE_INTEGER = 2**53 - 1
+
+class NumberToken(str):
+    pass
+
+def integer_id(value, expected=None):
+    if not isinstance(value, NumberToken):
+        return True  # The jq schema owns missing and nonnumeric fields.
+    try:
+        number = Decimal(value)
+        return (number.is_finite() and -MAX_SAFE_INTEGER <= number <= MAX_SAFE_INTEGER
+                and number == number.to_integral_value()
+                and (expected is None or number == expected))
+    except DecimalException:
+        return False
+
+def objects(values):
+    if isinstance(values, list):
+        yield from (value for value in values if isinstance(value, dict))
+
+def entries(rule, name):
+    parameters = rule.get("parameters")
+    if isinstance(parameters, dict):
+        yield from objects(parameters.get(name))
+
+def invalid_workflow_repo(rule):
+    return any(not integer_id(entry.get("repository_id")) for entry in entries(rule, "workflows"))
+
+with open(sys.argv[1], encoding="utf-8") as response:
+    raw = response.read()
+decoder = json.JSONDecoder(parse_int=NumberToken, parse_float=NumberToken, parse_constant=NumberToken)
+whitespace = re.compile(r"[ \t\r\n]*")
+offset = whitespace.match(raw).end()
+while offset < len(raw):
+    page, end = decoder.raw_decode(raw, offset)
+    offset = whitespace.match(raw, end).end()
+    if len(sys.argv) == 3:
+        if isinstance(page, dict) and (
+            not integer_id(page.get("id"), Decimal(sys.argv[2]))
+            or any(rule.get("type") == "workflows" and invalid_workflow_repo(rule)
+                   for rule in objects(page.get("rules")))
+        ):
+            sys.exit(1)
+    else:
+        for rule in objects(page):
+            if rule.get("type") == "required_status_checks" and any(
+                not integer_id(entry.get("integration_id"))
+                for entry in entries(rule, "required_status_checks")
+            ):
+                sys.exit(3)
+            if rule.get("type") == "workflows" and (
+                not integer_id(rule.get("ruleset_id")) or invalid_workflow_repo(rule)
+            ):
+                sys.exit(4)
+PY
+}
 rules_err="$scratch/rules.err"
-# LOAD-BEARING: `set -o pipefail` at the top of this file is what makes the failure of
-# `gh` on the LEFT of this pipe reach the assignment at all. `jq -s add` succeeds on empty
-# input, so without pipefail this would take the success path, and -- worse -- a future
-# edit that treated its result as ungoverned would make it fail OPEN. Do not remove
-# pipefail, and do not rewrite this as a pipeline whose exit status comes from `jq`.
-#
-# `add` carries NO `// []` default, and that omission is the point: `//` treats `null` and
-# `false` as absent, so `add // []` turned a body of `null`, a body of `false`, and an
-# empty body all into `[]` -- indistinguishable below from a genuine empty rule list, and
-# reported with that arm's remedies. Those are exactly the bodies a proxy or a cached
-# error page produces. Preserving the shape is what lets the discriminator name it.
+# Pipefail preserves a failed `gh` exit even if some pages were read. Check each
+# page before combining them because jq's `add` otherwise ignores a `null` page.
 # The base ref is spent as ONE path segment of `rules/branches/<ref>`, so it is
 # percent-encoded in full: a `release/1.x` base ref travels as `release%2F1.x`.
 # Measured live on 2026-09-26 (#1470): `rules/branches/` resolves the same ruleset
@@ -743,7 +800,10 @@ rules_err="$scratch/rules.err"
 # here still fails closed below (an empty segment cannot read a ruleset).
 base_ref_path="$(jq -rn --arg r "$base_ref" '$r | @uri')"
 readonly base_ref_path
-rules_json="$(gh api --paginate "repos/$repo/rules/branches/$base_ref_path" </dev/null 2>"$rules_err" | jq -s 'add')"
+rules_raw="$scratch/rules.raw"
+rules_json="$(gh api --paginate "repos/$repo/rules/branches/$base_ref_path" </dev/null 2>"$rules_err" |
+  tee "$rules_raw" | jq -cs '
+  if length > 0 and all(.[]; type == "array") then add else null end')"
 rules_rc=$?
 # Replay unconditionally, not only on failure. Capturing stderr to inspect the status
 # redirects it away from the caller on the SUCCESS path too, and a 200 can still carry a
@@ -760,17 +820,62 @@ if [ "$rules_rc" -ne 0 ]; then
   esac
   fault 1 "failed to read branch rules for $repo@$base_ref; cannot establish the required-check set"
 fi
+[ "$rules_json" != null ] \
+  || fault 1 "$repo@$base_ref returned a rules response that is not a JSON array on each page, so Gate A cannot establish a required set. Re-read repos/$repo/rules/branches/$base_ref_path directly and check for a proxy, a cached error body, or an API change."
 
+check_rule_ids "$rules_raw" 2>/dev/null
+case $? in
+  0) ;;
+  3) fault 1 "Gate A found a malformed branch rule for $repo@$base_ref: a required-check integration ID is not an integer within jq's safe range" ;;
+  4) fault 1 "Gate W: the workflows rules of $base_ref carry a rule it cannot read: a workflow ruleset or repository ID is not an integer within jq's safe range. Required workflows for $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')" ;;
+  *) fault 1 "could not validate exact numeric branch-rule IDs for $repo@$base_ref" ;;
+esac
 required="$scratch/required.json"
 jq -c '
-  [ .[]?
-    | select(type == "object" and .type == "required_status_checks")
-    | .parameters.required_status_checks[]?
-    | select(type == "object" and (.context // "") != "")
-    | { context: .context, integration_id: (.integration_id // null) }
-  ] | unique
+  def check:
+    type == "object" and (.context | type == "string")
+    and (.integration_id | . == null or (type == "number" and floor == .));
+  def rule:
+    type == "object" and (.type | type == "string" and length > 0)
+    and (if .type == "required_status_checks" then
+      (.parameters | type == "object")
+      and (.parameters.required_status_checks | type == "array" and all(.[]; check))
+    else true end);
+  if all(.[]; rule) then
+    [ .[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?
+      | { context, integration_id } ] | unique
+  else error("malformed branch rule") end
 ' <<<"$rules_json" >"$required" \
-  || fault 1 "failed to parse branch rules for $repo@$base_ref"
+  || fault 1 "Gate A found a malformed branch rule for $repo@$base_ref and cannot establish the required-check set"
+
+# The branch and ruleset endpoints use the same workflow-entry schema. Validate
+# fields used in the gate, keeping the complete entry for comparison across reads.
+required_workflow_shape='
+  def integer: type == "number" and floor == .;
+  def optional_string: . == null or type == "string";
+  def workflow_entry:
+    type == "object" and (.path | type == "string" and length > 0)
+    and (.repository_id | integer)
+    and (.ref | optional_string) and (.sha | optional_string);
+  def workflow_parameters:
+    (.parameters | type == "object")
+    and (.parameters.workflows | type == "array" and all(.[]; workflow_entry));
+'
+required_workflows="$scratch/required-workflows.json"
+# Compute the validated ruleset ID once for the URL and inventory key, since
+# jq can preserve decimal or exponent spellings when emitting a raw number.
+jq -ce "$required_workflow_shape"'
+  [ .[] | select(.type == "workflows") ]
+  | if all(.[]; (.ruleset_id | integer and . >= 1) and workflow_parameters)
+    then [ .[] | (.ruleset_id | floor) as $ruleset
+      | .parameters.workflows[] | { ruleset_id: $ruleset, path: .path, entry: . } ]
+    else false end
+' <<<"$rules_json" >"$required_workflows" \
+  || fault 1 "Gate W: the workflows rules of $base_ref carry a rule it cannot read, so the required workflows of $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')"
+empty_workflow_list="$(jq -r 'any(.[]; .type == "workflows" and (.parameters.workflows | length == 0))' <<<"$rules_json")" \
+  || fault 1 "failed to check for empty workflows lists for $repo@$base_ref"
+[ "$empty_workflow_list" != true ] \
+  || fault 3 "Gate W: the workflows rules of $base_ref carry an empty workflows list, so the required workflows of $repo#$pr cannot be established. $(gate_w_recovery '["unreadable rule"]')"
 
 required_count="$(jq 'length' <"$required")" \
   || fault 1 "failed to count the required contexts of $repo@$base_ref"
@@ -780,21 +885,10 @@ required_count="$(jq 'length' <"$required")" \
 # itself is what is missing. So the two shapes are named separately (#1437). Both still fail
 # closed with exit 3; the taxonomy ADR 0184 fixed is deliberately not touched here.
 if [ "$required_count" -eq 0 ]; then
-  rule_count="$(jq 'if type == "array" then length else -1 end' <<<"$rules_json")" \
+  rule_count="$(jq 'length' <<<"$rules_json")" \
     || fault 1 "failed to count the rules returned for $repo@$base_ref"
-  # A body that is not a JSON array at all is a third shape again, and it is neither empty
-  # nor ungoverned: `jq -s add` preserves it and `.[]?` silently selects nothing from it,
-  # so it arrives here with a zero required set like the other two. Reporting it as either
-  # of them would name a remedy for a condition that is not the one observed. `null`,
-  # `false`, and an empty body reach this guard only because the `// []` default was
-  # removed above; with it they were reported as an empty rule list.
-  [ "$rule_count" -ge 0 ] \
-    || fault 3 "$repo@$base_ref returned a rules response that is not a JSON array, so Gate A cannot establish a required set from it and refuses rather than reading it as an empty one. This is a malformed or unexpected response shape, not evidence about the ref's governance: neither adding a ruleset nor changing the ref is the remedy. Re-read repos/$repo/rules/branches/$base_ref_path directly and check for a proxy, a cached error body, or an API change."
   if [ "$rule_count" -gt 0 ]; then
-    # The fallback sits OUTSIDE the object filter on purpose: `objects | (.type // "?")`
-    # drops non-objects before the default can apply, so an array of non-objects rendered
-    # an empty type list into a sentence that promises one.
-    rule_types="$(jq -r '[ .[]? | if type == "object" then (.type // "?") else "?" end ] | unique | join(", ")' <<<"$rules_json")" \
+    rule_types="$(jq -r 'map(.type) | unique | join(", ")' <<<"$rules_json")" \
       || rule_types="unreadable"
     fault 3 "$repo@$base_ref declares no required status checks, so a green rollup proves nothing about it; this assertion cannot gate an ungoverned ref. Its ruleset WAS read and does govern the ref -- $rule_count rule(s) of type: $rule_types -- so the remedy is to add a required_status_checks rule to the ruleset that already exists, not to create a ruleset."
   fi
@@ -886,18 +980,6 @@ unbound="$(jq -rn --slurpfile required "$required" '
 # workflow succeeded on the head, and nothing above reads it: Gate A reads only
 # `required_status_checks`, and the ADR 0226 family set-aside dismisses exactly the run
 # such a rule needs. Gate W is a fail-closed precondition, never authorization evidence.
-required_workflows="$scratch/required-workflows.json"
-# Types are checked, never truthiness: a rule whose shape Gate W cannot read must not
-# read as a ref with no required workflow, which is the vacuous pass.
-jq -ce '
-  [ .[]? | select(type == "object" and .type == "workflows") ]
-  | if all(.[]; (.ruleset_id | type) == "number" and .ruleset_id >= 1 and (.ruleset_id | floor) == .ruleset_id
-                and (.parameters.workflows | type) == "array" and (.parameters.workflows | length) > 0
-                and all(.parameters.workflows[]; type == "object" and (.path | type) == "string" and .path != ""))
-    then [ .[] | .ruleset_id as $ruleset | .parameters.workflows[] | { ruleset_id: $ruleset, path: .path, entry: . } ]
-    else false end
-' <<<"$rules_json" >"$required_workflows" \
-  || fault 3 "Gate W: the workflows rules of $base_ref carry a rule it cannot read (each needs a numeric ruleset_id and a non-empty parameters.workflows list of entries with a path), so the required workflows of $repo#$pr cannot be established; Gate W refuses rather than read the ref as requiring none. $(gate_w_recovery '["unreadable rule"]')"
 # A run reports its path but not the repository its workflow came from, so two required
 # workflows at one path could each be satisfied by the other's run.
 duplicate_paths="$(jq -r '[ group_by(.path)[] | select(length > 1) | "\(length) required workflows at \(.[0].path)" ] | join(", ")' \
@@ -919,14 +1001,23 @@ while IFS= read -r ruleset_id; do
   ruleset_raw="$scratch/ruleset-$ruleset_id.json"
   gh api "repos/$repo/rulesets/$ruleset_id" </dev/null >"$ruleset_raw" \
     || permission_fault "Gate W failed to read ruleset $ruleset_id of $repo, which dates its workflows rule" "Metadata" "contents"
-  jq -c --slurpfile acc "$rulesets" --arg id "$ruleset_id" '
-    if type == "object" and .id == ($id | tonumber) then
-      $acc[0] + { ($id): { updated_at: .updated_at,
-                           workflows: [ .rules[]? | select(type == "object" and .type == "workflows")
-                                        | .parameters.workflows[]? ] } }
-    else error("not the ruleset requested") end' \
+  check_rule_ids "$ruleset_raw" "$ruleset_id" 2>/dev/null \
+    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset or carries malformed ruleset details: could not validate exact numeric rule IDs, so it cannot date the workflows rule"
+  jq -cs --slurpfile acc "$rulesets" --arg id "$ruleset_id" "$required_workflow_shape"'
+    def rule:
+      type == "object" and (.type | type == "string" and length > 0)
+      and (if .type == "workflows" then workflow_parameters else true end);
+    def detail:
+      type == "object" and .id == ($id | tonumber)
+      and (if has("updated_at") then (.updated_at | type == "string") else true end)
+      and (if has("rules") then (.rules | type == "array" and all(.[]; rule)) else true end);
+    if length == 1 and (.[0] | detail) then
+      .[0] | $acc[0] + { ($id): { updated_at: .updated_at,
+                           workflows: [ .rules[]? | select(.type == "workflows")
+                                        | .parameters.workflows[] ] } }
+    else error("malformed ruleset details or incorrect ruleset ID") end' \
     <"$ruleset_raw" >"$rulesets.next" \
-    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset, so it cannot date the workflows rule; it cannot be reasoned over"
+    || fault 1 "the response for ruleset $ruleset_id of $repo is not that ruleset or carries malformed ruleset details, so it cannot date the workflows rule"
   mv "$rulesets.next" "$rulesets" \
     || fault 1 "failed to record ruleset $ruleset_id of $repo"
 done <"$ruleset_ids"
@@ -1082,12 +1173,18 @@ if [ "$promotion_enabled" = true ]; then
   [ -r "$receipt_verifier" ] \
     || fault 1 "Gate R cannot evaluate $repo#$pr: its receipt verifier $receipt_verifier is missing; run the assertion from a canonical verJSON/.github checkout"
   # Only the verifier's documented results are trusted: 0 passes, 1 refuses the receipt
-  # (exit 6), and 3 means a read failed, so the receipt is unanswered, an evaluation
+  # (exit 6), and 3 means evaluation failed, so the receipt is unanswered, an evaluation
   # fault like every other API failure here. Any other status, a usage error or a
   # signal, is an evaluation fault too, never a refusal and never a pass.
   receipt_status=0
-  bash "$receipt_verifier" "$repo" "$pr" "$head_sha" "$scratch/receipt.tsv" </dev/null >"$scratch/receipt.out" 2>&1 \
+  # Open the capture before running the verifier so its status cannot be a shell
+  # redirection failure. Write through that descriptor without reopening the path.
+  { exec {receipt_output_fd}>"$scratch/receipt.out"; } 2>/dev/null \
+    || fault 1 "Gate R cannot evaluate $repo#$pr head $head_sha: could not open the receipt verifier's output"
+  bash "$receipt_verifier" "$repo" "$pr" "$head_sha" "$scratch/receipt.tsv" </dev/null >&"$receipt_output_fd" 2>&1 \
     || receipt_status=$?
+  exec {receipt_output_fd}>&- \
+    || fault 1 "Gate R cannot evaluate $repo#$pr head $head_sha: could not close the receipt verifier's output"
   receipt_reason="$(sed -n 's/^::error:://p' "$scratch/receipt.out" | tail -n 1)"
   case "$receipt_status" in
     0)
