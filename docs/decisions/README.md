@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0385](0385-verjson-docs-0025-loop-arb/README.md) | 2026-12-06 | Archive ARB chair record for verjson-docs ADR 0025 (run arb-0025-r19) |
 | [0380](0380-explicit-public-event-policy-candidate/README.md) | 2026-12-04 | Explicit public event policy candidate |
 | [0379](0379-github-public-trusted-event-policy-delta/README.md) | 2026-12-04 | Repository-local policy consolidation delta |
 | [0378](0378-access-37-source-consensus/README.md) | 2026-12-03 | Archive the corrected PR37 source-review result |
