@@ -11,7 +11,7 @@
 
 ## Scope
 
-This archive copies the scoped delta-round record that re-binds `arb-2372-r2`'s approval (archived as ADR 0391) to #2372's corrected head. The correction states exactly what the window approval named. With this record archived, the ARB consensus citation at that head can name it. The record shows `APPROVED` with `board_consensus: true` and no dissent. It decides nothing and grants no authority for any other target (ADR 0309: publishing, not authorizing).
+This archive copies the scoped delta-round record that re-binds `arb-2372-r2`'s approval (archived as ADR 0391) to #2372's corrected head. The correction narrows the fragment's statements on the verification vehicle, the preflight and the head-move time; the record keeps one remaining paraphrase as deferrable. With this record archived, the ARB consensus citation at that head can name it. The record shows `APPROVED` with `board_consensus: true` and no dissent. It decides nothing and grants no authority for any other target (ADR 0309: publishing, not authorizing).
 
 ## Provenance
 
