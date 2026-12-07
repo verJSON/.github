@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0392](0392-github-2372-evidence-arb-r3/README.md) | 2026-12-07 | Archive the ARB chair record for .github #2372 (run arb-2372-r3) |
 | [0391](0391-github-2372-evidence-arb/README.md) | 2026-12-07 | Archive the ARB chair record for .github #2372 (run arb-2372-r2) |
 | [0390](0390-github-2371-evidence-arb/README.md) | 2026-12-07 | Archive the ARB chair record for .github #2371 (run arb-2371-r2) |
 | [0389](0389-vpn-policy-0001-arb/README.md) | 2026-12-07 | Archive the ARB chair record for verjson-vpn-policy ADR 0001 (run arb-vpn3-r4) |
