@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0389](0389-vpn-policy-0001-arb/README.md) | 2026-12-07 | Archive the ARB chair record for verjson-vpn-policy ADR 0001 (run arb-vpn3-r4) |
 | [0388](0388-github-0386-event-policy-delta-arb/README.md) | 2026-12-07 | Archive the delta ARB chair record for .github ADR 0386 (run arb-0386-r2) |
 | [0387](0387-github-0386-event-policy-arb/README.md) | 2026-12-07 | Archive the ARB chair record for .github ADR 0386 (run arb-0386-r1) |
 | [0386](0386-adopt-explicit-public-event-policy/README.md) | 2026-12-06 | Adopt the explicit public event policy |
