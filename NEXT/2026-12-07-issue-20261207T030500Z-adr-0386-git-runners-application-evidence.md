@@ -15,7 +15,7 @@ ADR 0386's three repository Actions policies are applied and verified in `verJSO
 - G `25217`: `ff1ace02a34cccd46f2c4bffe693bbc451668cb5895e641bfd9168d60f69fa60`
 - M `25218`: `517aff20edf530c348d90c08a35698188a4b07f94f9aa4fad9ce86fc7cc64cc9`
 
-**Verification vehicle: a deviation from line 87.** ADR 0386 line 87 names a Renovate update of an already-queued PR. No Renovate push happened inside the window, so the operator produced both `synchronize` events on queued Renovate PR #277:
+**Verification vehicle: a deviation from line 87.** ADR 0386 line 87 names a Renovate update of an already-queued PR. No Renovate push happened during the verification period (02:20Z to 02:31Z), so the operator produced both `synchronize` events on queued Renovate PR #277:
 - `50974eb`: an update from `main` at 02:20:49Z.
 - `47870bb`: the operator's own commit at 02:23:31Z. It added the NEXT fragment that the required changelog check needs.
 
