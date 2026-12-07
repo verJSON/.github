@@ -16,7 +16,7 @@ This archive copies the scoped delta-round record that binds the ADR 0001 decisi
 - `arb-vpn3-r2`, at `a00c7a3`: F1–F3 met, and N1 raised.
 - `arb-vpn3-r3`, at `8e57b8d`: N1 met, with unanimous endorsement.
 
-Their records stay with the run artifacts, and their hashes are published on #3. This archive decides nothing and grants no authority for any other target (ADR 0309: publishing, not authorizing).
+This archive covers r4 only. The r3 record's hash is published in [comment 7470129962 on #3](https://github.com/verJSON/verjson-vpn-policy/pull/3#issuecomment-7470129962); the r1 and r2 records stay with the run artifacts and are not archived here. This archive decides nothing and grants no authority for any other target (ADR 0309: publishing, not authorizing).
 
 The record shows `APPROVED`, `board_consensus: true`, `original_decision_concluded: true`, with all seats accepting in round 2.
 
