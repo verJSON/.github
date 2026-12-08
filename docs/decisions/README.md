@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0396](0396-verjson-agents-639-capability-unaware-arb/README.md) | 2026-12-08 | Archive the ARB chair record for verjson-agents PR #639, the session-retro capability-unaware lesson class (run arb-va639-r1) |
 | [0395](0395-vpn-policy-10-apply-step-arb/README.md) | 2026-12-07 | Archive the ARB chair record for verjson-vpn-policy PR #10, the reviewed apply step ADR 0003 (run arb-vpn10-r2) |
 | [0394](0394-vpn-policy-9-retired-policies-arb/README.md) | 2026-12-07 | Archive the ARB chair record for verjson-vpn-policy PR #9, retired policies and the OmniRoute rule (run arb-vpn9-r2) |
 | [0393](0393-vpn-policy-0001-amendment-arb/README.md) | 2026-12-07 | Archive the ARB chair record for the verjson-vpn-policy ADR 0001 amendment (run arb-vpn8-r2) |
