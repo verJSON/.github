@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0402](0402-cli-451-openbao-status-delta-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #451, local OpenBao seal status (run arb-cli-451-delta-d08b8cf) |
 | [0401](0401-vpn-policy-11-apply-command-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-vpn-policy PR #11, the operator-run apply command ADR 0003 (run arb-vpn11-r2) |
 | [0400](0400-verjson-agents-644-python-version-gate-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #644, the Python version gate before the manifest parsers (run arb-va644-r2) |
 | [0399](0399-verjson-agents-642-contract-pin-a087edc-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #642, the contract pin regeneration at a087edc (run arb-va642-r1) |
