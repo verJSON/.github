@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0399](0399-verjson-agents-642-contract-pin-a087edc-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #642, the contract pin regeneration at a087edc (run arb-va642-r1) |
 | [0398](0398-cli-456-access-host-adr0054-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #456, the dedicated access host bundle (run arb-cli-adr0054-delta2) |
 | [0397](0397-verjson-agents-640-infisical-secret-print-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #640, the Infisical secret-print denies (run arb-va640-r5) |
 | [0396](0396-verjson-agents-639-capability-unaware-arb/README.md) | 2026-12-08 | Archive the ARB chair record for verjson-agents PR #639, the session-retro capability-unaware lesson class (run arb-va639-r1) |
