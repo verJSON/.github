@@ -19,7 +19,7 @@ This archive covers r2 only. The r1 record (28993 bytes, SHA-256 `2a19f96351a588
 
 The record shows `APPROVED`, `board_consensus: true`, `merge_condition_met: true`, `original_decision_concluded: true`, with all seats accepting in round 2 of 2.
 
-The record's standards grounding cites the work-start anchor [comment 7490316644 on verjson-vpn-policy#2](https://github.com/verJSON/verjson-vpn-policy/issues/2#issuecomment-7490316644) (binding `56c74b934cb36cc3cedf8ad1d9e2307e0b01d6926d6752515d85bfb5c816a391`, catalog config `4c39bc9`), the same anchor ADR 0395 cites, with review-time catalog config `a6153f47`. The record states those facts; this archive does not re-attest them.
+The record's standards grounding cites the work-start anchor [comment 7490316644 on verjson-vpn-policy#2](https://github.com/verJSON/verjson-vpn-policy/issues/2#issuecomment-7490316644) (binding `56c74b934cb36cc3cedf8ad1d9e2307e0b01d6926d6752515d85bfb5c816a391`, catalog config `4c39bc9`), the same anchor ADR 0395's archived record cites, with review-time catalog config `a6153f47`. It also records that anchors 7499039674 and 7501549440 on #2 have no frozen baseline and are unverifiable, and that the anchor author `pyousefi` is a shared owner account, so the anchor proves publication timing, not which agent published it. The record states those facts; this archive does not re-attest them.
 
 ## Provenance
 
