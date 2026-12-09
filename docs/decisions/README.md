@@ -13,6 +13,7 @@ Reverse-chronological index of org-level decisions.
 | # | Date | Decision |
 |---|------|----------|
 | [0401](0401-vpn-policy-11-apply-command-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-vpn-policy PR #11, the operator-run apply command ADR 0003 (run arb-vpn11-r2) |
+| [0400](0400-verjson-agents-644-python-version-gate-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #644, the Python version gate before the manifest parsers (run arb-va644-r2) |
 | [0399](0399-verjson-agents-642-contract-pin-a087edc-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #642, the contract pin regeneration at a087edc (run arb-va642-r1) |
 | [0398](0398-cli-456-access-host-adr0054-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #456, the dedicated access host bundle (run arb-cli-adr0054-delta2) |
 | [0397](0397-verjson-agents-640-infisical-secret-print-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #640, the Infisical secret-print denies (run arb-va640-r5) |
