@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0407](0407-access-61-policy-format-2-arb/README.md) | 2026-12-11 | Archive the policy format 2 board (verjson-access#61) |
 | [0406](0406-sponsored-identities-arb/README.md) | 2026-12-11 | Archive the human-sponsored identities board (verjson-identity-contracts#166, verjson-docs#84) |
 | [0405](0405-solo-operator-mode-arb/README.md) | 2026-12-11 | Archive the solo-operator mode board (verjson-docs#83, verjson-access#59) |
 | [0404](0404-vpn-policy-21-netcup-access-arb/README.md) | 2026-12-11 | Archive the ARB chair record for verjson-vpn-policy PR #21, netcup access for the purebrain group (run arb-vpn21-r3) |
