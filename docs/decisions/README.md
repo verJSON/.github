@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0415](0415-access-71-metric-export-arb/README.md) | 2026-12-11 | Archive the verjson-access metric export wiring board (verjson-access#71) |
 | [0414](0414-obs-317-lean-adapters-arb/README.md) | 2026-12-11 | Archive the lean observability adapters board (verjson-observability#317) |
 | [0413](0413-obs-314-access-adapter-arb/README.md) | 2026-12-11 | Archive the verjson-access telemetry adapter board (verjson-observability#314) |
 | [0412](0412-access-69-onboarding-welcome-arb/README.md) | 2026-12-11 | Archive the onboarding welcome message board (verjson-access#69) |
