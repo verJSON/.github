@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0404](0404-vpn-policy-21-netcup-access-arb/README.md) | 2026-12-11 | Archive the ARB chair record for verjson-vpn-policy PR #21, netcup access for the purebrain group (run arb-vpn21-r3) |
 | [0403](0403-cli-460-openbao-removal-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #460, OpenBao removal script (run arb-cli-460-adr0055-72720e2-r2) |
 | [0402](0402-cli-451-openbao-status-delta-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #451, local OpenBao seal status (run arb-cli-451-delta-d08b8cf) |
 | [0401](0401-vpn-policy-11-apply-command-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-vpn-policy PR #11, the operator-run apply command ADR 0003 (run arb-vpn11-r2) |
