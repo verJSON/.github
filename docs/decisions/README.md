@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0410](0410-email-87-plain-text-templates-arb/README.md) | 2026-12-11 | Archive the plain-text template renderer board (verjson-email#87) |
 | [0409](0409-access-65-workspace-group-addresses-arb/README.md) | 2026-12-11 | Archive the Workspace group-address connector board (verjson-access#65) |
 | [0408](0408-access-63-server-sponsor-naming-arb/README.md) | 2026-12-11 | Archive the server humans-only admission and sponsor naming board (verjson-access#63) |
 | [0407](0407-access-61-policy-format-2-arb/README.md) | 2026-12-11 | Archive the policy format 2 board (verjson-access#61) |
