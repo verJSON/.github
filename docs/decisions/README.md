@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0413](0413-obs-314-access-adapter-arb/README.md) | 2026-12-11 | Archive the verjson-access telemetry adapter board (verjson-observability#314) |
 | [0412](0412-access-69-onboarding-welcome-arb/README.md) | 2026-12-11 | Archive the onboarding welcome message board (verjson-access#69) |
 | [0411](0411-access-67-telemetry-events-arb/README.md) | 2026-12-11 | Archive the operational telemetry events board (verjson-access#67) |
 | [0410](0410-email-87-plain-text-templates-arb/README.md) | 2026-12-11 | Archive the plain-text template renderer board (verjson-email#87) |
