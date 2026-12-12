@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0419](0419-docs-90-mesh-paths-corrections-arb/README.md) | 2026-12-12 | Archive the verjson-docs #90 mesh paths corrections board (verjson-docs#90) |
 | [0418](0418-vpn-policy-26-export-null-group-peers-arb/README.md) | 2026-12-12 | Archive the verjson-vpn-policy #26 null group peers board (verjson-vpn-policy#26) |
 | [0417](0417-docs-88-always-on-netbird-arb/README.md) | 2026-12-12 | Archive the verjson-docs #88 always-on NetBird board (verjson-docs#88) |
 | [0416](0416-vpn-policy-25-dev-1-operators-arb/README.md) | 2026-12-12 | Archive the verjson-vpn-policy #25 dev-1-operators SSH board (verjson-vpn-policy#25) |
