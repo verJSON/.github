@@ -149,3 +149,24 @@ ordinary transient blip from reaching that state.
   not on `main`: it is in flight on the open draft PR #1469, which this branch must not
   touch. This ADR therefore cites 0194 rather than amending it, and the cross-reference
   from 0194 remains outstanding.
+
+### 2026-12-02 — Discover dispatches without GitHub's event filter
+
+The workflow-specific listing filtered by `event=workflow_dispatch` returned
+393 runs and omitted two dispatches whose direct records declared that event.
+The same paginated listing without the filter returned 395 runs and exactly one
+match for run `46933060864` under the verifier's existing local predicates.
+The run had failed preflight after five listing misses. The cause of the API
+omission is unknown. [Issue #2354](https://github.com/verJSON/.github/issues/2354)
+and [failed preflight](https://github.com/verJSON/.github/actions/runs/46933060864/job/143647134904).
+
+The verifier now omits the query's event filter and still requires the exact
+event, title, workflow path, branch, and repository in the listing. It admits
+only a unique match with the exact run ID and initial attempt. The same five
+polls and three-second gaps apply to a successful listing with no match. The
+verifier requires one JSON array of page objects, each with a `workflow_runs`
+array. A lookup failure, invalid JSON, or invalid listing container stops
+verification before a match can be counted. The offline tests reproduce the
+event-filter omission, exercise a valid multipage listing, and reject an
+object-valued `workflow_runs` even when it contains the matching run. Live
+receipt-bound verification remains tracked in #2354.
