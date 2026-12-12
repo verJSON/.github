@@ -105,7 +105,14 @@ case "$args" in
   *"/pulls/$PR/reviews/"[0-9]*)
     id="$(sed -n 's|.*/reviews/\([0-9][0-9]*\).*|\1|p' <<<"$args")"
     [ -n "$id" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-    [ "$id" != "${FAIL_REVIEW_REFETCH_ID:-}" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+    [ "$id" != "${FAIL_REVIEW_REFETCH_ID:-}" ] || {
+      echo "gh: simulated review read error (HTTP ${FAIL_REVIEW_REFETCH_HTTP:-502})" >&2; exit 1;
+    }
+    if [ "$id" = "${REVIEW_REFETCH_ID:-}" ]; then
+      printf '%s\n' "$REVIEW_REFETCH_BODY"
+      [ "${REVIEW_REFETCH_NUL:-0}" -eq 0 ] || printf '\0'
+      exit 0
+    fi
     # Prefer the active reviews fixture (may include citation + receipt).
     jq -ce --argjson id "$id" '
       (if type == "array" then . else [] end) as $rows
@@ -120,6 +127,17 @@ case "$args" in
 esac
 GH
 chmod +x "$tmp/bin/gh"
+REAL_RM="$(command -v rm)"
+export REAL_RM
+cat >"$tmp/bin/rm" <<'RM'
+#!/usr/bin/env bash
+if [ -n "${FAIL_RAW_REVIEW_CLEANUP_ID:-}" ] && [ "$#" -eq 2 ] && [ "$1" = -f ] && [ -f "$2" ] \
+  && jq -e --argjson id "$FAIL_RAW_REVIEW_CLEANUP_ID" 'type == "object" and .id == $id' "$2" >/dev/null 2>&1; then
+  exit 1
+fi
+exec "$REAL_RM" "$@"
+RM
+chmod +x "$tmp/bin/rm"
 export PATH="$tmp/bin:$PATH" CALLS="$tmp/calls" REVIEW_LIST_CALLS="$tmp/review-list-calls" PR HEAD_SHA ARCHIVE_B64
 
 check_run() { # id name suite
@@ -158,6 +176,8 @@ reset_env() { # [target-repo]
   : >"$CALLS"
   printf '0\n' >"$REVIEW_LIST_CALLS"
   unset LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
+  unset FAIL_REVIEW_REFETCH_HTTP REVIEW_REFETCH_ID REVIEW_REFETCH_BODY REVIEW_REFETCH_NUL
+  unset FAIL_RAW_REVIEW_CLEANUP_ID
   export REVIEWER_ROLE=maintain
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"},\"author\":{\"login\":\"delivery-author\"}}"
   export RULES_FIXTURE="[$status_rule,$arm_rule]"
@@ -176,6 +196,140 @@ run() {
 expect() { # label expected-rc needle
   if [ "$RC" -eq "$2" ] && grep -qF -- "$3" <<<"$OUT"; then pass "$1"
   else fail "$1 (rc=$RC, output: $OUT)"; fi
+}
+
+expect_unreadable_refetch() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" index
+  local shapes=(empty whitespace invalid-json array error-object multiple-values)
+  local bodies=('' $' \t\n ' '{' '[]' '{"message":"Not Found"}' "$valid_review"$'\nnull')
+  for index in "${!shapes[@]}"; do
+    reset_env
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY="${bodies[index]}"
+    run
+    expect "a ${shapes[index]} $description response leaves Gate R unevaluated" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+  done
+  reset_env
+  export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY="$valid_review" REVIEW_REFETCH_NUL=1
+  run
+  expect "a NUL-suffixed $description response leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+}
+
+expect_typed_refetch() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" mutation
+  for mutation in '.body=null' '.body={}' '.body=false' '.body=[]' \
+    '.commit_id={}' '.commit_id=false' '.commit_id=[]' '.user={}' '.user=false' '.user=[]' \
+    '.user.login=7' '.user.type={}' '.id+=0.5' '.id+=100'; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(jq -c "$mutation" <<<"$valid_review")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a $description response with $mutation leaves Gate R unevaluated" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+  done
+  for mutation in '.commit_id=null' '.user=null'; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(jq -c "$mutation" <<<"$valid_review")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a $description response with permitted $mutation refuses admission" 6 \
+      'is edited, withdrawn, dismissed, or not approving'
+  done
+}
+
+expect_exact_refetch_id() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" number
+  # Inject the raw number without passing it through jq's floating-point parser.
+  for number in "$review_id.0000000000000001" "$((review_id * 10)).000000000000001e-1" \
+    true "\"$review_id\"" 1e9999999999999999999 "$review_id.0e-9999999999999999999"; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(printf '{"id":%s,%s' "$number" "${valid_review#*,}")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a $description with id $number leaves Gate R unevaluated" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id returned a malformed response"
+  done
+  for number in "$review_id" "$review_id.0" "$((review_id * 10))e-1"; do
+    reset_env
+    REVIEW_REFETCH_BODY="$(printf '{"id":%s,"extra":{"ratio":1.234567890123456789,"tiny":1e-9999999999999999999},%s' \
+      "$number" "${valid_review#*,}")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    if [ "$RC" -eq 0 ] && [ "$OUT" = true ]; then
+      pass "a $description with exact id $number and arbitrary finite fields passes Gate R"
+    else
+      fail "a $description with exact id $number was rejected (rc=$RC, output: $OUT)"
+    fi
+  done
+  reset_env
+  REVIEWS_FIXTURE="$(jq -c --argjson id "$review_id" \
+    'map(if .id == $id then .id += 0.5 else . end)' <<<"$REVIEWS_FIXTURE")"
+  REVIEW_REFETCH_BODY="$(jq -c '.id += 0.5' <<<"$valid_review")"
+  export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+  run
+  expect "a matching fractional listed and re-fetched $description id leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: $description $review_id.5 returned a malformed response"
+}
+
+expect_large_integral_refetch_id() { # review-id review-description valid-review-json
+  # jq 1.6 cannot retain this odd integer when assembling the review inventory.
+  if [ "$(jq -n '9007199254740993')" != 9007199254740993 ]; then
+    printf 'skip - large exact review IDs require a precision-preserving jq\n'
+    return
+  fi
+  local original_id="$1" description="$2" valid_review="$3" review_id number
+  local listed_citation listed_receipt withdrawn
+  listed_citation="$(printf '{"id":9007199254740993,%s' "${citation#*,}")"
+  listed_receipt="$(printf '{"id":9007199254740995,%s' "${receipt#*,}")"
+  if [ "$original_id" = 81 ]; then review_id=9007199254740993
+  else review_id=9007199254740995; fi
+  withdrawn="$(jq -c '.user=null' <<<"$valid_review")"
+  for number in "$review_id" "$review_id.0" "$((review_id * 10))e-1"; do
+    reset_env
+    export REVIEWS_FIXTURE="[$listed_citation,$listed_receipt]"
+    REVIEW_REFETCH_BODY="$(printf '{"id":%s,%s' "$number" "${withdrawn#*,}")"
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a withdrawn $description with exact large id $number conclusively refuses admission" 6 \
+      'is edited, withdrawn, dismissed, or not approving'
+    if ! grep -Fq "repos/$REPO/pulls/$PR/reviews/$review_id" "$CALLS"; then
+      fail "the $description re-fetch did not request exact id $review_id"
+    fi
+  done
+  reset_env
+  export REVIEWS_FIXTURE="[$listed_citation,$listed_receipt]"
+  REVIEW_REFETCH_BODY="$(printf '{"id":%s.0,%s' "$((review_id + 1))" "${withdrawn#*,}")"
+  export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+  run
+  expect "a neighboring large $description id leaves Gate R unevaluated" 1 \
+    "$description $review_id returned a malformed response"
+}
+
+expect_cleanup_fault() { # review-id review-description
+  reset_env
+  mkdir -p "$tmp/cleanup-case"
+  export FAIL_RAW_REVIEW_CLEANUP_ID="$1"
+  TMPDIR="$tmp/cleanup-case" run
+  expect "a local $2 cleanup failure leaves Gate R unevaluated" 1 \
+    "could not remove temporary $2 response"
+  "$REAL_RM" -rf "$tmp/cleanup-case"
+}
+
+expect_duplicate_refetch() { # review-id review-description valid-review-json
+  local review_id="$1" description="$2" valid_review="$3" field
+  for field in body login; do
+    reset_env
+    if [ "$field" = body ]; then
+      REVIEW_REFETCH_BODY='{"body":"withdrawn",'"${valid_review#\{}"
+    else
+      REVIEW_REFETCH_BODY="$(sed 's/"login":/"login":"different-reviewer","login":/' <<<"$valid_review")"
+    fi
+    export REVIEW_REFETCH_ID="$review_id" REVIEW_REFETCH_BODY
+    run
+    expect "a duplicate $field in the $description response leaves Gate R unevaluated" 1 \
+      "$description $review_id returned a malformed response"
+  done
 }
 
 # --- absent ---------------------------------------------------------------------
@@ -215,6 +369,28 @@ REVIEWS_FIXTURE="[$receipt]"
 run
 expect "a valid ADR 0202 marker without a preceding arb-consensus citation fails Gate R" 6 \
   "an exact-head preceding arb-consensus citation COMMENT is required before autonomous merge"
+
+for http in 502 404; do
+  reset_env
+  export FAIL_REVIEW_REFETCH_ID=81 FAIL_REVIEW_REFETCH_HTTP="$http"
+  run
+  expect "HTTP $http on the cited review re-fetch leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch arb-consensus citation review 81"
+done
+
+expect_unreadable_refetch 81 'arb-consensus citation review' "$citation"
+expect_typed_refetch 81 'arb-consensus citation review' "$citation"
+expect_exact_refetch_id 81 'arb-consensus citation review' "$citation"
+expect_large_integral_refetch_id 81 'arb-consensus citation review' "$citation"
+expect_cleanup_fault 81 'arb-consensus'
+expect_duplicate_refetch 81 'arb-consensus citation review' "$citation"
+
+reset_env
+REVIEW_REFETCH_BODY="$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User 'Edited citation')"
+export REVIEW_REFETCH_ID=81 REVIEW_REFETCH_BODY
+run
+expect "a readable review with edited citation content fails Gate R" 6 \
+  "arb-consensus citation review 81 is edited, withdrawn, dismissed, or not approving"
 
 # Archive must carry a recomputable canonical-slate-json fence (fail closed; #2189).
 reset_env
@@ -702,8 +878,8 @@ RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workfl
 RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0] |= del(.repository_id)' <<<"$RULESET_FIXTURE")"
 REVIEWS_FIXTURE='[]'
 run
-expect "an arm-path workflows entry without a repository id cannot be classified" 1 \
-  "Gate R cannot establish whether $REPO@main is promotion-enabled: a workflows rule names $GATE_PATH without a numeric repository_id"
+expect "an arm-path workflows entry without a repository id faults before receipt classification" 1 \
+  "Gate W: the workflows rules of main carry a rule it cannot read"
 
 # A present but non-numeric id is the same unreadable repository, not a foreign one: a
 # truthiness check would accept the string and then find it unequal to the numeric arm.
@@ -712,8 +888,8 @@ RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workfl
 RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0].repository_id |= tostring' <<<"$RULESET_FIXTURE")"
 REVIEWS_FIXTURE='[]'
 run
-expect "an arm-path workflows entry with a string repository id cannot be classified" 1 \
-  "Gate R cannot establish whether $REPO@main is promotion-enabled: a workflows rule names $GATE_PATH without a numeric repository_id"
+expect "an arm-path workflows entry with a string repository id faults before receipt classification" 1 \
+  "Gate W: the workflows rules of main carry a rule it cannot read"
 
 # --- malformed -------------------------------------------------------------------
 reset_env
@@ -803,6 +979,20 @@ run
 expect "an unreadable selected receipt leaves Gate R unevaluated and names the re-fetch" 1 \
   "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch independent-review verdict 82"
 
+expect_unreadable_refetch 82 'independent-review verdict' "$receipt"
+expect_typed_refetch 82 'independent-review verdict' "$receipt"
+expect_exact_refetch_id 82 'independent-review verdict' "$receipt"
+expect_large_integral_refetch_id 82 'independent-review verdict' "$receipt"
+expect_cleanup_fault 82 'independent-review'
+expect_duplicate_refetch 82 'independent-review verdict' "$receipt"
+
+reset_env
+REVIEW_REFETCH_BODY="$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer User '')"
+export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
+run
+expect "a readable review with withdrawn receipt content fails Gate R" 6 \
+  "latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
+
 # Only the revalidating listing fails: the receipt was found, but nothing proves that no
 # later verdict superseded it.
 reset_env
@@ -810,6 +1000,279 @@ export FAIL_REVIEW_LIST_AT=2
 run
 expect "an unreadable revalidating review listing leaves Gate R unevaluated" 1 \
   "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not list the reviews of $REPO#$PR"
+
+# --- citation companion contract ---------------------------------------------------
+run_with_citation_companion() { # companion-status-or-missing [staging-fault]
+  local fixture="$tmp/citation-companion"
+  "$REAL_RM" -rf "$fixture"
+  mkdir -p "$fixture/ci-gate"
+  cp "$script" "$fixture/assert-mergeable-head.sh"
+  cp "$here/ci-gate/independent-review-receipt.sh" "$fixture/ci-gate/"
+  if [ "$1" != missing ]; then
+    printf '#!/usr/bin/env bash\nexit %s\n' "$1" >"$fixture/ci-gate/arb-consensus-citation.sh"
+  fi
+  cat >"$fixture/staging-env.sh" <<'STAGING'
+if [ "${0##*/}" = independent-review-receipt.sh ]; then
+  mktemp() {
+    if [ ! -f "$CITATION_FIXTURE/raw-started" ]; then
+      : >"$CITATION_FIXTURE/raw-started"
+      command mktemp "$@"
+    else
+      if [ "$STAGING_FAULT" = create ]; then return 1; fi
+      : >"$CITATION_FIXTURE/staged-reviews"
+      builtin printf '%s\n' "$CITATION_FIXTURE/staged-reviews"
+    fi
+  }
+  printf() {
+    if [ "$STAGING_FAULT" = write ] && [ "$#" -eq 2 ] && [ "$1" = '%s\n' ] \
+      && [ "$2" = "${latest_reviews-}" ]; then return 1; fi
+    builtin printf "$@"
+  }
+  rm() {
+    if [ "$STAGING_FAULT" = remove ] && [ "$#" -eq 2 ] && [ "$2" = "$CITATION_FIXTURE/staged-reviews" ]; then
+      return 1
+    fi
+    command rm "$@"
+  }
+fi
+STAGING
+  OUT="$(CITATION_FIXTURE="$fixture" STAGING_FAULT="${2:-}" BASH_ENV="$fixture/staging-env.sh" \
+    bash "$fixture/assert-mergeable-head.sh" "$REPO" "$PR" 2>&1)"
+  RC=$?
+}
+
+reset_env
+run_with_citation_companion missing
+expect "a missing citation companion leaves Gate R unevaluated" 1 "citation verifier $tmp/citation-companion/ci-gate/arb-consensus-citation.sh is missing"
+
+for status in 2 126 127 137; do
+  reset_env
+  run_with_citation_companion "$status"
+  expect "an undocumented citation companion status $status leaves Gate R unevaluated" 1 \
+    "citation verifier exited with unexpected status $status"
+done
+
+for operation in create write remove; do
+  reset_env
+  run_with_citation_companion 1 "$operation"
+  expect "a citation review staging $operation failure leaves Gate R unevaluated before companion refusal is mapped" 1 \
+    "could not $operation temporary citation review inventory"
+done
+
+reset_env
+run_with_citation_companion 1
+expect "a documented citation companion refusal still refuses admission" 6 \
+  "an exact-head preceding arb-consensus citation COMMENT is required"
+
+# Exercise the assertion and real verifier with faults at their local output files.
+cat >"$tmp/receipt-io-env.sh" <<'RECEIPT_IO'
+if [ "${0##*/}" = assert-mergeable-head.sh ]; then
+  mktemp() {
+    if [ "$#" -eq 1 ] && [ "$1" = -d ]; then
+      printf '%s\n' "$RECEIPT_SCRATCH"
+    else
+      command mktemp "$@"
+    fi
+  }
+elif [ "${0##*/}" = independent-review-receipt.sh ] && [ -n "${RECEIPT_VERIFIER_STARTED:-}" ]; then
+  if [ -n "${RECEIPT_DIAGNOSTIC_FAULT:-}" ]; then
+    exec >/dev/full 2>&1 || exit 90
+    mktemp() {
+      if [[ "$RECEIPT_DIAGNOSTIC_FAULT" == inventory-* ]]; then
+        if [ -e "$RECEIPT_INVENTORY.first-call" ]; then
+          case "$RECEIPT_DIAGNOSTIC_FAULT" in
+            inventory-create) return 1 ;;
+            *) printf '%s\n' "$RECEIPT_INVENTORY"; return ;;
+          esac
+        fi
+        : >"$RECEIPT_INVENTORY.first-call"
+      fi
+      command mktemp "$@"
+    }
+    rm() {
+      if [ "$RECEIPT_DIAGNOSTIC_FAULT" = inventory-cleanup ] && [ "${2:-}" = "$RECEIPT_INVENTORY" ]; then
+        return 1
+      fi
+      command rm "$@"
+    }
+  fi
+  : >"$RECEIPT_VERIFIER_STARTED"
+elif [ "${0##*/}" = arb-consensus-citation.sh ] && [ "${RECEIPT_DIAGNOSTIC_FAULT:-}" = citation-abnormal ]; then
+  exit 127
+fi
+RECEIPT_IO
+
+reset_env
+receipt_scratch="$tmp/capture-open"
+mkdir -p "$receipt_scratch/receipt.out" || exit 1
+RECEIPT_SCRATCH="$receipt_scratch" RECEIPT_VERIFIER_STARTED="$tmp/verifier-started" \
+  BASH_ENV="$tmp/receipt-io-env.sh" run
+expect "a verifier output open failure leaves Gate R unevaluated" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not open the receipt verifier's output"
+if [ -e "$tmp/verifier-started" ]; then
+  fail "the verifier ran even though its output could not be opened"
+else
+  pass "the verifier does not run when its output cannot be opened"
+fi
+
+if [ ! -c /dev/full ]; then
+  fail '/dev/full is required to exercise receipt output write failures'
+  exit 1
+fi
+for operation in open write; do
+  reset_env
+  result_scratch="$tmp/result-$operation"
+  mkdir "$result_scratch" || exit 1
+  case "$operation" in
+    open) mkdir "$result_scratch/receipt.tsv" || exit 1 ;;
+    write) ln -s /dev/full "$result_scratch/receipt.tsv" || exit 1 ;;
+  esac
+  RECEIPT_SCRATCH="$result_scratch" BASH_ENV="$tmp/receipt-io-env.sh" run
+  expect "a receipt result $operation failure leaves Gate R unevaluated" 1 \
+    "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not write independent-review receipt result"
+done
+
+# The original evaluation fault must survive a second failure delivering its diagnostic.
+mkdir "$tmp/missing-companion" || exit 1
+receipt_helper="$here/ci-gate/independent-review-receipt.sh"
+cp "$receipt_helper" "$tmp/missing-companion/" || exit 1
+run_without_receipt_diagnostics() { # scenario helper|caller
+  local scenario="$1" entry="$2" helper="$receipt_helper"
+  local scratch="$tmp/diagnostic-$scenario-$entry" started inventory
+  started="$scratch.entered"
+  inventory="$scratch-inventory"
+  mkdir "$scratch" || exit 1
+  reset_env
+  case "$scenario" in
+    list) export FAIL_REVIEW_LIST_AT=1 ;;
+    fetch) export FAIL_REVIEW_REFETCH_ID=82 ;;
+    decode) export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY='{' ;;
+    schema)
+      REVIEW_REFETCH_BODY="$(jq -c '.body = null' <<<"$receipt")" || exit 1
+      export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
+      ;;
+    response-cleanup) export FAIL_RAW_REVIEW_CLEANUP_ID=82 ;;
+    latest-list) export FAIL_REVIEW_LIST_AT=2 ;;
+    companion-missing) helper="$tmp/missing-companion/independent-review-receipt.sh" ;;
+    inventory-write) ln -s /dev/full "$inventory" || exit 1 ;;
+    inventory-cleanup) : >"$inventory" || exit 1 ;;
+    citation-fault) export FAIL_ARCHIVE=1 ;;
+    result-open) mkdir "$scratch/receipt.tsv" || exit 1 ;;
+    result-write) ln -s /dev/full "$scratch/receipt.tsv" || exit 1 ;;
+  esac
+  local -x RECEIPT_DIAGNOSTIC_FAULT="$scenario" RECEIPT_SCRATCH="$scratch"
+  local -x RECEIPT_VERIFIER_STARTED="$started" RECEIPT_INVENTORY="$inventory"
+  local -x BASH_ENV="$tmp/receipt-io-env.sh"
+  if [ "$entry" = helper ]; then
+    OUT="$(bash "$helper" "$REPO" "$PR" "$HEAD_SHA" "$scratch/receipt.tsv" 2>&1)"
+    RC=$?
+    if [ -e "$started" ] && [ "$RC" -eq 3 ] && [ -z "$OUT" ]; then
+      pass "$scenario preserves verifier exit 3 with unwritable diagnostics"
+    else
+      fail "$scenario did not preserve verifier exit 3 with unwritable diagnostics (rc=$RC, output: $OUT)"
+    fi
+  else
+    run
+    if [ ! -e "$started" ]; then
+      fail "$scenario did not start the real verifier"
+    fi
+    expect "$scenario stays unevaluated when the verifier cannot write diagnostics" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA:"
+  fi
+}
+
+for scenario in list fetch decode schema response-cleanup latest-list companion-missing \
+  inventory-create inventory-write inventory-cleanup citation-fault citation-abnormal result-open result-write; do
+  run_without_receipt_diagnostics "$scenario" helper
+  if [ "$scenario" != companion-missing ]; then
+    run_without_receipt_diagnostics "$scenario" caller
+  fi
+done
+
+# A pipe whose reader exited sends SIGPIPE instead of returning a write error.
+cat >"$tmp/diagnostic-pipe-env.sh" <<'DIAGNOSTIC_PIPE'
+if [ "${0##*/}" = independent-review-receipt.sh ]; then
+  IFS= read -r ready || exit 90
+fi
+DIAGNOSTIC_PIPE
+run_with_broken_receipt_diagnostic() { # combined|stderr result-file [verifier arguments]
+  local diagnostic="$1" result_file="$2"
+  shift 2
+  OUT="$(BASH_ENV="$tmp/diagnostic-pipe-env.sh" python3 - "$diagnostic" "$receipt_helper" "$@" "$result_file" <<'PY'
+import subprocess
+import sys
+
+combined = sys.argv[1] == "combined"
+with subprocess.Popen(
+    ["bash", *sys.argv[2:]],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE if combined else None,
+    stderr=subprocess.STDOUT if combined else subprocess.PIPE,
+) as verifier:
+    diagnostic = verifier.stdout if combined else verifier.stderr
+    diagnostic.close()
+    verifier.stdin.write(b"ready\n")
+    verifier.stdin.close()
+    try:
+        status = verifier.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        verifier.kill()
+        raise
+sys.exit(128 - status if status < 0 else status)
+PY
+)"
+  RC=$?
+}
+
+reset_env
+mkdir "$tmp/result-pipe" || exit 1
+run_with_broken_receipt_diagnostic combined "$tmp/result-pipe" "$REPO" "$PR" "$HEAD_SHA"
+if [ "$RC" -eq 3 ]; then
+  pass "a broken diagnostic pipe preserves verifier exit 3 after a result fault"
+else
+  fail "a broken diagnostic pipe changed the result fault (rc=$RC)"
+fi
+
+for permission_phase in initial revalidation; do
+  reset_env
+  candidate="$(review 83 CHANGES_REQUESTED "$HEAD_SHA" second-maintainer User 'one more fix')"
+  if [ "$permission_phase" = initial ]; then
+    export REVIEWS_FIXTURE="[$receipt,$candidate]"
+  else
+    export LATEST_REVIEWS_FIXTURE="[$receipt,$candidate]"
+  fi
+  export FAIL_PERMISSION_FOR=second-maintainer
+  permission_result="$tmp/permission-result-$permission_phase"
+  run_with_broken_receipt_diagnostic stderr "$permission_result" "$REPO" "$PR" "$HEAD_SHA"
+  if [ "$RC" -eq 3 ] && [ -z "$OUT" ] && [ ! -e "$permission_result" ] \
+    && grep -qF "/collaborators/second-maintainer/permission" "$CALLS"; then
+    pass "a broken stderr preserves the $permission_phase permission lookup fault"
+  else
+    fail "a broken stderr changed the $permission_phase permission lookup fault (rc=$RC, output: $OUT)"
+  fi
+done
+
+# Malformed arguments are usage failures even when their diagnostic cannot be written.
+for malformed in count repository pr head; do
+  reset_env
+  usage_args=("$REPO" "$PR" "$HEAD_SHA" "$tmp/usage-result")
+  case "$malformed" in
+    count) usage_args=(); reason='usage:' ;;
+    repository) usage_args[0]=invalid; reason='target repository identity is malformed' ;;
+    pr) usage_args[1]=invalid; reason='pull request number is malformed' ;;
+    head) usage_args[2]=invalid; reason='expected head SHA is malformed' ;;
+  esac
+  OUT="$(bash "$receipt_helper" "${usage_args[@]}" 2>&1)"
+  RC=$?
+  expect "malformed $malformed reports the receipt verifier usage failure" 2 "$reason"
+  bash "$receipt_helper" "${usage_args[@]}" >/dev/full 2>&1
+  RC=$?
+  if [ "$RC" -eq 2 ] && [ ! -e "$tmp/usage-result" ] && [ ! -s "$CALLS" ]; then
+    pass "unwritable diagnostics preserve the malformed $malformed usage failure"
+  else
+    fail "unwritable diagnostics changed the malformed $malformed usage failure (rc=$RC)"
+  fi
+done
 
 # --- verifier contract -------------------------------------------------------------
 # Gate R trusts only the verifier's documented results: 0 with a well-formed result
