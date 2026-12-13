@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0425](0425-cli-471-accounts-host-cli-runner-arb/README.md) | 2026-12-13 | Archive the accounts-host lifecycle CLI runner board (verjson-cli#471) |
 | [0424](0424-docs-97-accounts-bootstrap-guide-arb/README.md) | 2026-12-13 | Archive the Accounts app owner-bootstrap guide board (verjson-docs#97) |
 | [0423](0423-cli-467-docs-95-github-app-client-id-arb/README.md) | 2026-12-13 | Archive the GitHub Apps named by Client ID in the admin credential kit board (verjson-cli#467, verjson-docs#95) |
 | [0422](0422-cli-465-infisical-cli-pin-arb/README.md) | 2026-12-13 | Archive the verjson-cli #465 Infisical CLI pin board (verjson-cli#465) |
