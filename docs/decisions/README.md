@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0423](0423-cli-467-docs-95-github-app-client-id-arb/README.md) | 2026-12-13 | Archive the GitHub Apps named by Client ID in the admin credential kit board (verjson-cli#467, verjson-docs#95) |
 | [0422](0422-cli-465-infisical-cli-pin-arb/README.md) | 2026-12-13 | Archive the verjson-cli #465 Infisical CLI pin board (verjson-cli#465) |
 | [0421](0421-docs-93-adr-0035-amendment-arb/README.md) | 2026-12-12 | Archive the ADR 0035 amendment board (verjson-docs#93) |
 | [0420](0420-admin-toolkit-docs-91-cli-462-arb/README.md) | 2026-12-12 | Archive the on-demand admin credentials board (verjson-docs#91, verjson-cli#462) |
