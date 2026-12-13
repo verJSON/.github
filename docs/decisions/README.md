@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0429](0429-editor-544-release-pins-arb/README.md) | 2026-12-13 | Archive the verjson-editor release range pins board (verjson-editor#544) |
 | [0428](0428-editor-534-537-playwright-selection-toolbar-arb/README.md) | 2026-12-13 | Archive the verjson-editor Playwright server isolation and selection formatting toolbar board (verjson-editor#534, #537) |
 | [0427](0427-editor-536-ci-restore-arb/README.md) | 2026-12-13 | Archive the verjson-editor CI restore and keystroke gate placement board (verjson-editor#536) |
 | [0426](0426-toquorum-1000-restore-retained-verjson-deps-arb/README.md) | 2026-12-13 | Archive the toquorum retained @verjson dependencies on Node 26.13.1 board (toquorum#1000) |
