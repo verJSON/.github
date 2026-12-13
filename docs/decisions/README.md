@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0427](0427-editor-536-ci-restore-arb/README.md) | 2026-12-13 | Archive the verjson-editor CI restore and keystroke gate placement board (verjson-editor#536) |
 | [0426](0426-toquorum-1000-restore-retained-verjson-deps-arb/README.md) | 2026-12-13 | Archive the toquorum retained @verjson dependencies on Node 26.13.1 board (toquorum#1000) |
 | [0425](0425-cli-471-accounts-host-cli-runner-arb/README.md) | 2026-12-13 | Archive the accounts-host lifecycle CLI runner board (verjson-cli#471) |
 | [0424](0424-docs-97-accounts-bootstrap-guide-arb/README.md) | 2026-12-13 | Archive the Accounts app owner-bootstrap guide board (verjson-docs#97) |
