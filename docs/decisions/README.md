@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0446](0446-toquorum-infra-35-nonprod-operator-script-arb/README.md) | 2026-12-14 | Archive the toquorum-infra nonprod operator script board (toquorum-infra#35) |
 | [0445](0445-toquorum-1018-backup-values-from-containers-arb/README.md) | 2026-12-14 | Archive the toquorum backup values from the running containers board (toquorum#1018) |
 | [0444](0444-toquorum-1016-backup-repair-minio-source-build-arb/README.md) | 2026-12-14 | Archive the toquorum backup repair and MinIO source build board (toquorum#1016) |
 | [0443](0443-toquorum-1015-infra-33-nonprod-app-prerequisites-arb/README.md) | 2026-12-14 | Archive the toquorum nonprod app prerequisites board (toquorum#1015, toquorum-infra#33) |
