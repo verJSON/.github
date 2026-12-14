@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0433](0433-toquorum-1007-infra-26-node-26-lts-latest-verjson-arb/README.md) | 2026-12-14 | Archive the toquorum and toquorum-infra on Node 26 LTS with the latest @verjson releases board (toquorum#1007, toquorum-infra#26) |
 | [0432](0432-editor-558-node-26-lts-baseline-arb/README.md) | 2026-12-14 | Archive the verjson-editor Node 26 LTS baseline board (verjson-editor#558) |
 | [0431](0431-editor-553-renovate-batch-arb/README.md) | 2026-12-14 | Archive the verjson-editor Renovate batch board (verjson-editor#553) |
 | [0430](0430-editor-548-capacity-test-budgets-arb/README.md) | 2026-12-14 | Archive the verjson-editor export capacity test budgets board (verjson-editor#548) |
