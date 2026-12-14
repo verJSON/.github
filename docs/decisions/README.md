@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0438](0438-toquorum-1004-verjson-editor-integration-arb/README.md) | 2026-12-14 | Archive the toquorum verJSON editor integration board (toquorum#1004) |
 | [0437](0437-editor-563-elkjs-epl-2-0-election-arb/README.md) | 2026-12-14 | Archive the verjson-editor elkjs EPL-2.0 licence election board (verjson-editor#563) |
 | [0436](0436-toquorum-1008-production-advisories-arb/README.md) | 2026-12-14 | Archive the toquorum production dependency advisories board (toquorum#1008) |
 | [0435](0435-cli-476-access-78-types-node-26-arb/README.md) | 2026-12-14 | Archive the verjson-cli and verjson-access on the Node 26 LTS types board (verjson-cli#476, verjson-access#78) |
