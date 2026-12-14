@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0443](0443-toquorum-1015-infra-33-nonprod-app-prerequisites-arb/README.md) | 2026-12-14 | Archive the toquorum nonprod app prerequisites board (toquorum#1015, toquorum-infra#33) |
 | [0442](0442-toquorum-1014-preflight-in-deploy-workflow-arb/README.md) | 2026-12-14 | Archive the toquorum deploy preflight inside deploy-dev board (toquorum#1014) |
 | [0440](0440-toquorum-1013-guarded-production-release-arb/README.md) | 2026-12-14 | Archive the toquorum guarded production release board (toquorum#1013) |
 | [0439](0439-toquorum-infra-30-nonprod-stack-file-arb/README.md) | 2026-12-14 | Archive the toquorum-infra nonprod stack file board (toquorum-infra#30) |
