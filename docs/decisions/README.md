@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0440](0440-toquorum-1013-guarded-production-release-arb/README.md) | 2026-12-14 | Archive the toquorum guarded production release board (toquorum#1013) |
 | [0439](0439-toquorum-infra-30-nonprod-stack-file-arb/README.md) | 2026-12-14 | Archive the toquorum-infra nonprod stack file board (toquorum-infra#30) |
 | [0438](0438-toquorum-1004-verjson-editor-integration-arb/README.md) | 2026-12-14 | Archive the toquorum verJSON editor integration board (toquorum#1004) |
 | [0437](0437-editor-563-elkjs-epl-2-0-election-arb/README.md) | 2026-12-14 | Archive the verjson-editor elkjs EPL-2.0 licence election board (verjson-editor#563) |
