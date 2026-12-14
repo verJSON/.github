@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0431](0431-editor-553-renovate-batch-arb/README.md) | 2026-12-14 | Archive the verjson-editor Renovate batch board (verjson-editor#553) |
 | [0430](0430-editor-548-capacity-test-budgets-arb/README.md) | 2026-12-14 | Archive the verjson-editor export capacity test budgets board (verjson-editor#548) |
 | [0429](0429-editor-544-release-pins-arb/README.md) | 2026-12-13 | Archive the verjson-editor release range pins board (verjson-editor#544) |
 | [0428](0428-editor-534-537-playwright-selection-toolbar-arb/README.md) | 2026-12-13 | Archive the verjson-editor Playwright server isolation and selection formatting toolbar board (verjson-editor#534, #537) |
