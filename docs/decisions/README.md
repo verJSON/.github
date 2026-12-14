@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0447](0447-cli-479-accounts-mesh-ingress-arb/README.md) | 2026-12-14 | Archive the accounts-host mesh ingress board (verjson-cli#479) |
 | [0446](0446-toquorum-infra-35-nonprod-operator-script-arb/README.md) | 2026-12-14 | Archive the toquorum-infra nonprod operator script board (toquorum-infra#35) |
 | [0445](0445-toquorum-1018-backup-values-from-containers-arb/README.md) | 2026-12-14 | Archive the toquorum backup values from the running containers board (toquorum#1018) |
 | [0444](0444-toquorum-1016-backup-repair-minio-source-build-arb/README.md) | 2026-12-14 | Archive the toquorum backup repair and MinIO source build board (toquorum#1016) |
