@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0432](0432-editor-558-node-26-lts-baseline-arb/README.md) | 2026-12-14 | Archive the verjson-editor Node 26 LTS baseline board (verjson-editor#558) |
 | [0431](0431-editor-553-renovate-batch-arb/README.md) | 2026-12-14 | Archive the verjson-editor Renovate batch board (verjson-editor#553) |
 | [0430](0430-editor-548-capacity-test-budgets-arb/README.md) | 2026-12-14 | Archive the verjson-editor export capacity test budgets board (verjson-editor#548) |
 | [0429](0429-editor-544-release-pins-arb/README.md) | 2026-12-13 | Archive the verjson-editor release range pins board (verjson-editor#544) |
