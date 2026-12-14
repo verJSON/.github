@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0450](0450-toquorum-1021-minio-digest-from-registry-arb/README.md) | 2026-12-14 | Archive the toquorum MinIO digest from the registry board (toquorum#1021) |
 | [0449](0449-vpn-30-accounts-https-mesh-arb/README.md) | 2026-12-14 | Archive the accounts-app mesh access rules board (verjson-vpn-policy#30) |
 | [0448](0448-toquorum-infra-33-post-rebase-delta-arb/README.md) | 2026-12-14 | Archive the toquorum-infra#33 post-rebase delta board (toquorum-infra#33) |
 | [0447](0447-cli-479-accounts-mesh-ingress-arb/README.md) | 2026-12-14 | Archive the accounts-host mesh ingress board (verjson-cli#479) |
