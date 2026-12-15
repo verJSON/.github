@@ -26,6 +26,7 @@ Reverse-chronological index of org-level decisions.
 | [0444](0444-toquorum-1016-backup-repair-minio-source-build-arb/README.md) | 2026-12-14 | Archive the toquorum backup repair and MinIO source build board (toquorum#1016) |
 | [0443](0443-toquorum-1015-infra-33-nonprod-app-prerequisites-arb/README.md) | 2026-12-14 | Archive the toquorum nonprod app prerequisites board (toquorum#1015, toquorum-infra#33) |
 | [0442](0442-toquorum-1014-preflight-in-deploy-workflow-arb/README.md) | 2026-12-14 | Archive the toquorum deploy preflight inside deploy-dev board (toquorum#1014) |
+| [0441](0441-consent-14-dependencies-current-arb/README.md) | 2026-12-14 | Archive the verjson-consent dependencies-current and browser fixes board (verjson-consent#14) |
 | [0440](0440-toquorum-1013-guarded-production-release-arb/README.md) | 2026-12-14 | Archive the toquorum guarded production release board (toquorum#1013) |
 | [0439](0439-toquorum-infra-30-nonprod-stack-file-arb/README.md) | 2026-12-14 | Archive the toquorum-infra nonprod stack file board (toquorum-infra#30) |
 | [0438](0438-toquorum-1004-verjson-editor-integration-arb/README.md) | 2026-12-14 | Archive the toquorum verJSON editor integration board (toquorum#1004) |
