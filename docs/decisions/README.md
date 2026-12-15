@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0458](0458-toquorum-1038-clarity-page-allowlist-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist on @verjson/consent 0.3.0 board (toquorum#1038) |
 | [0457](0457-toquorum-1036-nonprod-seed-and-smoke-identities-arb/README.md) | 2026-12-15 | Archive the toquorum#1036 nonprod seed and smoke identities board (toquorum#1036) |
 | [0456](0456-consent-20-host-integration-arb/README.md) | 2026-12-15 | Archive the verjson-consent host integration (stop, reasons, unconfigured, recorded URLs) board (verjson-consent#20) |
 | [0455](0455-toquorum-1034-consent-clarity-arb/README.md) | 2026-12-15 | Archive the toquorum consent and Microsoft Clarity board (toquorum#1034) |
