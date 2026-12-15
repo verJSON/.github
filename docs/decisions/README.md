@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0455](0455-toquorum-1034-consent-clarity-arb/README.md) | 2026-12-15 | Archive the toquorum consent and Microsoft Clarity board (toquorum#1034) |
 | [0454](0454-toquorum-1015-post-rebase-delta-arb/README.md) | 2026-12-14 | Archive the toquorum#1015 post-rebase delta onto v0.11.0 board (toquorum#1015) |
 | [0453](0453-toquorum-1028-ignore-release-contract-checkouts-arb/README.md) | 2026-12-14 | Archive the toquorum release contract-checkout ignores board (toquorum#1028) |
 | [0452](0452-toquorum-1026-pin-production-minio-arb/README.md) | 2026-12-14 | Archive the toquorum production MinIO pin board (toquorum#1026) |
