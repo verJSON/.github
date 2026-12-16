@@ -274,6 +274,13 @@ Candidate npm uses `/dev/null` for user configuration and a fresh empty global
 configuration file inside the sandbox, while retaining only the generated
 private cache setting.
 
+Compatibility lanes also start npm through `/usr/bin/env -i` with an explicit
+allowlist, `/bin/bash` as the script shell, `/dev/null` user configuration and a
+sealed empty global configuration. Only verified compatibility metadata, fixed
+runtime settings and explicitly granted service variables reach this entrypoint.
+`VERJSON_COMPATIBILITY_ARTIFACT_SHA256` identifies the same verified artifact
+snapshot mounted into the sandbox; consumers must verify it before extraction.
+
 When an npm `package-lock.json` pins Prisma, trusted Node CI code validates the
 locked `prisma`, `@prisma/engines`, and `@prisma/engines-version` metadata before
 it downloads anything. The capability supports npm lockfile versions 2 and 3 on

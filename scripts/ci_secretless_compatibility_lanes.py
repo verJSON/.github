@@ -66,6 +66,7 @@ blocked_service_prefixes = (
     "GITHUB_", "RUNNER_", "ACTIONS_", "GH_", "DOCKER_", "AWS_", "GOOGLE_",
     "AZURE_", "GCP_", "COREPACK_", "NPM_CONFIG_", "GIT_CONFIG_",
     "LD_", "DYLD_", "POSTGRES_",
+    "VERJSON_COMPATIBILITY_", "VERJSON_SECRETLESS_", "VERJSON_TYPE_SURFACE_",
 )
 credential_environment_name_pattern = re.compile(
     r"(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|PRIVATE[_-]?KEY|"
@@ -979,6 +980,47 @@ def public_cache_bind_targets(public_cache_arguments):
     return targets
 
 
+def consumer_startup_environment(script_environment, service_environment,
+                                 artifact_content, node_toolchain_bin,
+                                 sandbox_workspace):
+    environment = dict(service_environment)
+    environment.update({
+        name: script_environment[name]
+        for name in (
+            "VERJSON_COMPATIBILITY_PACKAGE", "VERJSON_COMPATIBILITY_RANGE",
+            "VERJSON_COMPATIBILITY_VERSION", "VERJSON_TYPE_SURFACE_BASE_SHA",
+        )
+        if name in script_environment
+    })
+    environment.update({
+        "CI": "true",
+        "LC_ALL": "C",
+        "TZ": "UTC",
+        "VERJSON_COMPATIBILITY_ARTIFACT":
+            "/dev/shm/verjson-compatibility-artifact.tgz",
+        "VERJSON_COMPATIBILITY_ARTIFACT_SHA256":
+            hashlib.sha256(artifact_content).hexdigest(),
+        "VERJSON_SECRETLESS_COMPATIBILITY_PROVENANCE":
+            "/dev/shm/verjson-compatibility-provenance.json",
+        "GITHUB_WORKSPACE": sandbox_workspace,
+        "HOME": "/dev/shm/home",
+        "NPM_CONFIG_CACHE": "/dev/shm/npm-cache",
+        "NPM_CONFIG_GLOBALCONFIG": "/dev/shm/npm-globalconfig",
+        "NPM_CONFIG_USERCONFIG": "/dev/null",
+        "NPM_CONFIG_SCRIPT_SHELL": "/bin/bash",
+        "RUNNER_TEMP": "/dev/shm/tmp",
+        "PATH": f"{node_toolchain_bin}:/usr/bin:/bin",
+        "TEMP": "/dev/shm/tmp",
+        "TMP": "/dev/shm/tmp",
+        "TMPDIR": "/dev/shm/tmp",
+        "npm_config_cache": "/dev/shm/npm-cache",
+        "npm_config_globalconfig": "/dev/shm/npm-globalconfig",
+        "npm_config_userconfig": "/dev/null",
+        "npm_config_script_shell": "/bin/bash",
+    })
+    return environment
+
+
 def run_sandboxed_consumer(
         sandbox_entries, artifact_content, provenance_content,
         script_environment, public_cache_arguments):
@@ -1230,32 +1272,23 @@ def run_sandboxed_consumer(
                 "--ro-bind-data", str(descriptor),
                 "/".join((sandbox_target, *parts)),
             ])
+        global_config_descriptor = create_sealed_file(b"")
+        sealed_descriptors.append(global_config_descriptor)
+        sandbox_environment = consumer_startup_environment(
+            script_environment, compatibility_service_env,
+            artifact_content, node_toolchain_bin, sandbox_workspace,
+        )
         arguments.extend([
+            "--perms", "0444",
+            "--ro-bind-data", str(global_config_descriptor),
+            "/dev/shm/npm-globalconfig",
             "--remount-ro", sandbox_target,
             "--chdir", sandbox_workspace,
             "--",
+            "/usr/bin/env", "-i",
+            *(f"{name}={value}" for name, value in sandbox_environment.items()),
             "npm", "run", request["script"],
         ])
-        sandbox_environment = script_environment.copy()
-        sandbox_environment.update({
-            "VERJSON_COMPATIBILITY_ARTIFACT":
-                "/dev/shm/verjson-compatibility-artifact.tgz",
-            "VERJSON_SECRETLESS_COMPATIBILITY_PROVENANCE":
-                "/dev/shm/verjson-compatibility-provenance.json",
-            "GITHUB_WORKSPACE": sandbox_workspace,
-            "HOME": "/dev/shm/home",
-            "NPM_CONFIG_CACHE": "/dev/shm/npm-cache",
-            "NPM_CONFIG_GLOBALCONFIG": "/dev/shm/npm-globalconfig",
-            "NPM_CONFIG_USERCONFIG": "/dev/shm/npm-userconfig",
-            "RUNNER_TEMP": "/dev/shm/tmp",
-            "PATH": f"{node_toolchain_bin}:/usr/bin:/bin",
-            "TEMP": "/dev/shm/tmp",
-            "TMP": "/dev/shm/tmp",
-            "TMPDIR": "/dev/shm/tmp",
-            "npm_config_cache": "/dev/shm/npm-cache",
-            "npm_config_globalconfig": "/dev/shm/npm-globalconfig",
-            "npm_config_userconfig": "/dev/shm/npm-userconfig",
-        })
         output_read, output_write = os.pipe()
         try:
             process = subprocess.Popen(
