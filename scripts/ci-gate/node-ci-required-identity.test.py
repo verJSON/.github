@@ -31,7 +31,7 @@ PROTECTED = ROOT / ".github/workflows/node-ci-protected.yml"
 GENERATOR = ROOT / "scripts/gen-node-ci-protected.py"
 TRUSTED_HELPER = ROOT / "scripts/ci_build_artifacts.py"
 HEAD = "a" * 40
-LEGACY_SHA256 = "facb342c333351816be69ff5d9cbb336c2d3d4af66c1f158d15ec4337a36dc60"
+LEGACY_SHA256 = "a879124f2b82115d7780ba4a5c2146beaf604755fc92847708b2e350efb87e61"
 
 
 class RequiredWorkflowIdentityTest(unittest.TestCase):
