@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0462](0462-toquorum-infra-38-nonprod-npm-config-arb/README.md) | 2026-12-16 | Archive the toquorum-infra nonprod operator script npm config fix board (toquorum-infra#38) |
 | [0461](0461-toquorum-1040-consent-browser-check-arb/README.md) | 2026-12-16 | Archive the toquorum consent browser check board (toquorum#1040) |
 | [0460](0460-toquorum-1035-clarity-privacy-notice-arb/README.md) | 2026-12-16 | Archive the toquorum Clarity privacy notice board (toquorum#1035) |
 | [0459](0459-toquorum-1038-clarity-page-allowlist-post-rebase-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist post-rebase delta board (toquorum#1038) |
