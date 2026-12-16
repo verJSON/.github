@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0474](0474-release-workspace-merge-arb/README.md) | 2026-12-17 | Archive the release verification workspace merge review |
 | [0473](0473-test-levels-runner-merge-arb/README.md) | 2026-12-17 | Archive the generated aggregate runner merge review |
 | [0472](0472-pg-public-acquisition-merge-arb/README.md) | 2026-12-16 | Archive the public Postgres acquisition merge review |
 | [0471](0471-ai-999-compatibility-startup-merge-arb/README.md) | 2026-12-16 | Archive the AI compatibility startup merge review |
