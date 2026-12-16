@@ -23,7 +23,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".github/actions/node-ci-script-plan"))
 import script_plan as shared_script_plan  # noqa: E402
-from runner_lane_catalog import HOSTED  # noqa: E402
+from runner_lane_catalog import runs_on_line  # noqa: E402
 
 SCHEMA_VERSION = 1
 AGGREGATE_ID = "test-levels"
@@ -1093,7 +1093,7 @@ def _render_aggregate(plan: Plan, sha: str | None = None) -> list[str]:
         f"    if: ${{{{ {_unless_draft('always()')} }}}}",
         f"    needs: [{', '.join(dict.fromkeys(dependencies))}]",
         "    permissions: {}",
-        f"    runs-on: {HOSTED}",
+        runs_on_line("untrusted-lane", "    "),
         "    timeout-minutes: 5",
         "    steps:",
         "      - name: Require every expected level to succeed",

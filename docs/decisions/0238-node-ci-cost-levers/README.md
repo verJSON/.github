@@ -172,6 +172,22 @@ sandbox-egress decision above. Required-check enrollment of `test-levels` must b
 validated live against a ruleset before any adopter relies on it; this slice proves the
 rendered text and its truth tables, not a live Actions run.
 
+## 2026-12-16 correction: aggregate runner selection
+
+Issues [#2281](https://github.com/verJSON/.github/issues/2281) and
+[#2412](https://github.com/verJSON/.github/issues/2412) identified the same producer
+gap: the generated aggregate used a literal hosted runner that consumer runner
+policy rejected. Emit the catalog's strict untrusted-lane selector instead.
+Public pull-request events retain their explicit hosted landing; other calls use
+`CI_LANE_UNTRUSTED` with the hosted default, without a trusted/fallback lane.
+
+The aggregate still has no permissions, performs no checkout and enforces every
+expected level result. This correction neither qualifies a self-hosted pool nor
+changes ADR 0234's hosted-only secretless execution boundary. Adopters obtain the
+change by repinning a released contract and regenerating their callers, without
+hand-editing generated workflows. Public and private consumer policy admission is
+checked against the generated job itself.
+
 
 ## Amendment 2026-10-23 — fail fast on pull requests; the cancel job is not adopted
 
