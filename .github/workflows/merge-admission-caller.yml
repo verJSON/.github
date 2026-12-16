@@ -25,6 +25,7 @@ on:
       - Authn required type surface
       - CLI projects required package surface
       - Playwright profile hosted acceptance
+      - Hosted public-image acquisition observation
       - quality-review canary
       - agent delivery claim
     types: [completed]
