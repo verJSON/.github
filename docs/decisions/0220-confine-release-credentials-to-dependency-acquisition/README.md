@@ -193,6 +193,22 @@ Installing Node unconditionally was preferred over also admitting `hashFiles('sc
 
 **Rollout.** Generated release-node and release-artifact callers are byte-identical to their previous output. Release-snapshot callers and the shared generated contract test change, so adopters get the fix when they regenerate their complete caller set at a contract commit that contains it.
 
+## 2026-12-16 correction — remove the selection checkout before adopter verification (#2441)
+
+Generated Node, artifact and snapshot release callers remove `.changelog-contract`
+at the start of their isolated verification suite, after release selection and the
+optional exact-head CI assertion have consumed it. Workspace-wide lint and
+typecheck must not inspect contract-owned JavaScript or TypeScript fixtures.
+The acquisition checkout is already removed before dependency lifecycle scripts;
+its credential boundary and both reserved-path guards remain unchanged.
+
+Keep the selection checkout available until the CI assertion, including callers
+using `--require-ci-context`. A resumed snapshot checkout may have removed it
+already, so cleanup also accepts an absent path. The credential-isolation suite
+executes all three generated emitters with both an adopter hook and the default
+Node suite, with and without required CI, on fresh and resumed workspace states.
+The generated contract continues to pin the normalized verification script body.
+
 ## 2026-11-15 amendment — pinned gitlink file dependencies are admitted by ADR 0267
 
 The container residual above is narrowed by [ADR 0267](../0267-container-gitlink-file-dependencies/README.md) (#2087). A `file:` dependency whose lock target is a gitlink pinned in the published commit may pass acquisition. Git dependencies and every other unresolved entry stay rejected. The credentialed command remains `npm ci --ignore-scripts`, and it runs only on npm 11 or newer when a gitlink is admitted, so the npm 10 link `prepare` path stays unreachable. The gitlink's own `npm ci` runs in a later step with the package token empty. `container-deployment.yml` is unchanged.
