@@ -273,3 +273,11 @@ The regression assertion lives in `scripts/ci-gate/node-ci-secretless-compatibil
 ## 2026-10-15 — guard superseded by ADR 0234
 
 The 2026-09-20 correction's eligibility guard read the eligibility job's own `runner.environment` as a proxy for the build job's runner. [ADR 0234](../0234-route-secretless-trusted-ref-builds-to-the-hosted-lane/README.md) routes every secretless `build-test` to the hosted `CI_LANE_UNTRUSTED` lane, so that proxy no longer predicts where compatibility lanes run and is replaced by a guard on the lane itself. Hosted-only sandbox provisioning is unchanged.
+
+## 2026-12-16 correction — distinguish bounded plan refusals (#2315)
+
+[Issue #2315](https://github.com/verJSON/.github/issues/2315) showed that retained logs could not distinguish a changed dpkg status identity, a failed apt simulation, or a rejected install plan. Keep the existing `package-acquisition-plan` phase and status 85, adding only five fixed reason suffixes: `dpkg-status-identity-drift`, `apt-simulation-failed`, `plan-removal`, `plan-install-count`, and `plan-invalid-encoding`. Unknown, malformed, or out-of-phase exceptions retain the existing generic diagnostic; no exception text, package-plan content, command output, or path enters the published message.
+
+The child selects a reason only from its exact allowlist. The digest-bound supervisor accepts each additional complete diagnostic only with child status 1 and maps it to status 85. The outer shell still requires an exact status-and-diagnostic pair. Every existing package-plan rejection, 32-install ceiling, timeout, output bound, signed source, filesystem check, and cleanup rule remains enforced. Tests execute the extracted acquirer orchestration, supervisor, and outer shell mapping with deterministic fixtures; they retain generic unknown handling and reject secret-bearing or cross-paired output.
+
+This corrects future diagnosis; it does not reconstruct the unretained output from the original incident or assert its root cause. The reported outage later recovered on the same contract pin, as recorded on the issue.
