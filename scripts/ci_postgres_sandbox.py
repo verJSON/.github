@@ -48,6 +48,13 @@ PROFILE_ROOT_NAME_PATTERN = re.compile(r"verjson-postgres-profile-[a-z0-9_]{8}\Z
 PROFILE_IMAGE_DIGEST = (
     "sha256:3518071376d0b6156b02e1db2747a78511b5b9dc3763cc79c506ebe2dc2ee71c"
 )
+PUBLIC_IMAGE_HELPER_SHA256 = "4dc8e72d8e0bc09390b0246b1e24f58fbe8954de92dd68f43eb6ef616af5a4dd"
+HOSTED_DOCKER_COMMAND = ("/usr/bin/docker", "--host", "unix:///var/run/docker.sock")
+HOSTED_DOCKER_ENVIRONMENT = {
+    "PATH": "/usr/local/bin:/usr/bin:/bin",
+    "HOME": "/nonexistent",
+    "DOCKER_CONFIG": "/nonexistent",
+}
 POSTGRES_INITIALIZATION_COMPLETE_MARKER = (
     "PostgreSQL init process complete; ready for start up."
 )
@@ -296,6 +303,7 @@ def build_container_args(
     return [
         "docker",
         "run",
+        "--pull=never",
         "--detach",
         "--name",
         container_name,
@@ -328,10 +336,7 @@ def container_environment(admin_password: str) -> dict[str, str]:
     """Keep the random bootstrap password out of Docker's process arguments."""
     if not admin_password or "\n" in admin_password or "\r" in admin_password:
         raise PostgresSandboxError("invalid Postgres administrator password")
-    return {
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "POSTGRES_PASSWORD": admin_password,
-    }
+    return {**HOSTED_DOCKER_ENVIRONMENT, "POSTGRES_PASSWORD": admin_password}
 
 
 def _require_directory(path: str | Path, label: str) -> Path:
@@ -830,6 +835,37 @@ def read_profile_state(
     )
 
 
+def _acquire_public_image(profile: dict[str, Any], runner_temp: Path) -> None:
+    """Load only the exact pinned sibling source, without a bytecode cache."""
+    helper = Path(__file__).with_name("ci_public_image_acquisition.py")
+    try:
+        descriptor = os.open(helper, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as source_file:
+            metadata = os.fstat(source_file.fileno())
+            if not stat.S_ISREG(metadata.st_mode):
+                raise PostgresSandboxError("Postgres public image acquisition helper unavailable")
+            if metadata.st_size > 65536:
+                raise PostgresSandboxError("Postgres public image acquisition helper identity mismatch")
+            source = source_file.read(65537)
+        if len(source) > 65536 or hashlib.sha256(source).hexdigest() != PUBLIC_IMAGE_HELPER_SHA256:
+            raise PostgresSandboxError("Postgres public image acquisition helper identity mismatch")
+        namespace = {"__name__": "verjson_public_image_acquisition", "__file__": str(helper)}
+        exec(compile(source, str(helper), "exec", dont_inherit=True), namespace)
+    except (OSError, SyntaxError, ImportError):
+        raise PostgresSandboxError("Postgres public image acquisition helper unavailable") from None
+    try:
+        namespace["acquire_public_image"](
+            profile["image"], runner_temp=str(runner_temp), platform=profile["platform"],
+        )
+    except namespace["ImageAcquisitionError"] as error:
+        reason = str(error)
+        if reason not in namespace["REASONS"]:
+            reason = "pull-failed"
+        raise PostgresSandboxError(f"Postgres public image acquisition failed reason={reason}") from None
+    except Exception:
+        raise PostgresSandboxError("Postgres public image acquisition failed reason=pull-failed") from None
+
+
 def _run_docker(
     command: list[str],
     *,
@@ -837,15 +873,20 @@ def _run_docker(
     timeout: int = 30,
     environment: dict[str, str] | None = None,
 ) -> str:
+    if not command or command[0] != "docker":
+        raise PostgresSandboxError("trusted Postgres provisioner command invalid")
+    docker_environment = dict(HOSTED_DOCKER_ENVIRONMENT)
+    if environment is not None and "POSTGRES_PASSWORD" in environment:
+        docker_environment["POSTGRES_PASSWORD"] = environment["POSTGRES_PASSWORD"]
     try:
         result = subprocess.run(
-            command,
+            [*HOSTED_DOCKER_COMMAND, *command[1:]],
             input=input_text,
             capture_output=True,
             check=False,
             text=True,
             timeout=timeout,
-            env=environment,
+            env=docker_environment,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise PostgresSandboxError("trusted Postgres provisioner command failed") from exc
@@ -1035,6 +1076,7 @@ def provision_profile(
     if not runner.is_dir() or state_path.parent != runner or state_path.exists() or state_path.is_symlink():
         raise PostgresSandboxError("Postgres sandbox state must be new under runner temp")
 
+    _acquire_public_image(profile, runner)
     root = Path(tempfile.mkdtemp(prefix=PROFILE_ROOT_PREFIX, dir=runner))
     socket_dir = root / "socket"
     client_bundle = root / "client"
@@ -1120,12 +1162,12 @@ def provision_profile(
 def _remove_container(container_name: str) -> None:
     try:
         result = subprocess.run(
-            ["docker", "rm", "--force", container_name],
+            [*HOSTED_DOCKER_COMMAND, "rm", "--force", container_name],
             capture_output=True,
             check=False,
             text=True,
             timeout=30,
-            env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+            env=dict(HOSTED_DOCKER_ENVIRONMENT),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise PostgresSandboxError("Postgres container cleanup failed") from exc
