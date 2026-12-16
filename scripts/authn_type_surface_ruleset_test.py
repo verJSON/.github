@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -755,6 +756,47 @@ class TimestampParsingTest(unittest.TestCase):
         for value in ("2026-09-27T00:16:20", "", "not-a-time", "2026-13-40T00:00:00Z", None, 7):
             with self.subTest(value=value), self.assertRaisesRegex(MODULE.ContractError, "ruleset updated_at is invalid"):
                 self.parse(value)
+
+
+class AiTypeSurfaceGeneratorTest(unittest.TestCase):
+    def generate(self, *arguments):
+        return subprocess.run(
+            [sys.executable, "-I", str(ROOT / "scripts/gen-authn-type-surface-required-workflow.py"), *arguments],
+            text=True, capture_output=True, check=False,
+        )
+
+    def test_ai_caller_is_repository_scoped_and_uses_protected_acquisition(self):
+        result = self.generate(SHA, "--consumer", "ai")
+        self.assertEqual(0, result.returncode, result.stderr)
+        workflow = yaml.safe_load(result.stdout)
+        self.assertEqual({"pull_request": None}, workflow[True])
+        self.assertEqual("AI required type surface", workflow["name"])
+        job = workflow["jobs"]["type-surface"]
+        self.assertEqual("github.repository == 'verJSON/verjson-ai'", job["if"])
+        self.assertEqual(f"Verjson/.github/.github/workflows/node-ci-protected.yml@{SHA}", job["uses"])
+        self.assertEqual({"NODE_AUTH_TOKEN": "${{ secrets.GITHUB_TOKEN }}"}, job["secrets"])
+        inputs = job["with"]
+        self.assertEqual("26.13.1", inputs["node-version"])
+        self.assertTrue(inputs["secretless-pr"])
+        self.assertEqual("@verjson/ai", inputs["protected-type-surface-expected-package"])
+        self.assertEqual("test:type-surface-compatibility", inputs["protected-type-surface-expected-script"])
+        self.assertEqual(".github/ci/type-surface-baseline.json", inputs["protected-type-surface-declaration-path"])
+        self.assertEqual({"@verjson/ai", "@verjson/document-contracts", "@verjson/identity-contracts", "@verjson/observability", "@verjson/tsconfig"}, set(inputs["approved-internal-packages"].split()))
+        self.assertEqual(["build"], json.loads(inputs["secretless-ci-script-plan"]))
+        self.assertEqual("${{ github.event.pull_request.head.sha }}", inputs["head-sha"])
+        self.assertEqual("${{ github.event.pull_request.head.repo.full_name }}", inputs["head-repository"])
+
+    def test_unknown_consumer_is_rejected_without_emitting_workflow(self):
+        result = self.generate(SHA, "--consumer", "unknown")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("invalid choice", result.stderr)
+        self.assertEqual("", result.stdout)
+
+    def test_ai_caller_rejects_mutable_workflow_pin(self):
+        result = self.generate("main", "--consumer", "ai")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("immutable commit SHA", result.stderr)
+        self.assertEqual("", result.stdout)
 
 
 if __name__ == "__main__":

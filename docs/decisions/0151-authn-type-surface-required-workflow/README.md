@@ -168,3 +168,19 @@ above the pre-trigger maximum `38820796032`) concluded `success`. `verify-run --
 worktree at the rotated revision printed
 `verified: fresh exact-head organization required-workflow run` and exited 0; the
 read-only `audit` exited 0. The rotation to `c78fcd4e` is complete.
+
+
+## 2026-12-16 — Reuse the protected caller generator for AI
+
+The caller generator also accepts the explicit `--consumer ai` profile for
+[verjson-ai#999](https://github.com/verJSON/verjson-ai/issues/999). It binds AI's
+repository identity, Node 26 runtime, baseline package and internal package
+allowlist to the same protected acquisition and credentialless execution
+contract. The default Authn profile remains byte-for-byte unchanged, including
+its deployed workflow pin. Unknown profiles and mutable pins fail closed.
+
+This generator extension does not enroll AI in a required-workflow ruleset,
+change Authn enforcement, authorize a registry policy change, or replace the
+consumer's existing check. Those delivery steps still need their own exact
+preimage/postimage, source-provenance and spoofing evidence before issue 999
+can close.
