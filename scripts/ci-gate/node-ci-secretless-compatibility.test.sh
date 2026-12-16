@@ -394,10 +394,10 @@ if os.environ.get("VERJSON_CACHE_MUTATION_CHILD") != "true":
     assert '"--dir", "/dev/shm/npm-cache"' in lane_helper
     assert '"NPM_CONFIG_CACHE": "/dev/shm/npm-cache"' in lane_helper
     assert '"NPM_CONFIG_GLOBALCONFIG": "/dev/shm/npm-globalconfig"' in lane_helper
-    assert '"NPM_CONFIG_USERCONFIG": "/dev/shm/npm-userconfig"' in lane_helper
+    assert '"NPM_CONFIG_USERCONFIG": "/dev/null"' in lane_helper
     assert '"npm_config_cache": "/dev/shm/npm-cache"' in lane_helper
     assert '"npm_config_globalconfig": "/dev/shm/npm-globalconfig"' in lane_helper
-    assert '"npm_config_userconfig": "/dev/shm/npm-userconfig"' in lane_helper
+    assert '"npm_config_userconfig": "/dev/null"' in lane_helper
 assert "del output_tail[:-16384]" in lane_helper
 assert "subprocess.CalledProcessError(" in lane_helper
 assert "command={failure.cmd!r}" in lane_helper
@@ -866,8 +866,21 @@ printf '%s\n' '{"name":"@verjson/identity-contracts","version":"0.1.0"}' \
   > "$tmp/e2e/consumer/node_modules/@verjson/identity-contracts/package.json"
 printf '%s\n' '# compatibility sandbox mount target' > "$tmp/e2e/consumer/.git/config"
 printf '%s\n' '{"name":"consumer","version":"1.0.0","scripts":{"test:compat":"node test-compat.js"}}' > "$tmp/e2e/consumer/package.json"
+printf '%s\n' 'script-shell=/nonexistent-pr-controlled-shell' > "$tmp/e2e/consumer/.npmrc"
+export UNDECLARED_STARTUP_CANARY=must-not-reach-npm
 cat > "$tmp/e2e/consumer/test-compat.js" <<'JS'
 const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+assert.equal(process.env.NPM_CONFIG_SCRIPT_SHELL, '/bin/bash');
+assert.equal(process.env.NPM_CONFIG_USERCONFIG, '/dev/null');
+assert.notEqual(process.env.NPM_CONFIG_GLOBALCONFIG, '/dev/null');
+assert.equal(fs.readFileSync(process.env.NPM_CONFIG_GLOBALCONFIG, 'utf8'), '');
+assert.equal(process.env.VERJSON_COMPATIBILITY_ARTIFACT_SHA256,
+  crypto.createHash('sha256').update(fs.readFileSync(process.env.VERJSON_COMPATIBILITY_ARTIFACT)).digest('hex'));
+assert.equal(process.env.UNDECLARED_STARTUP_CANARY, undefined);
+assert.equal(process.env.BASH_ENV, undefined);
+assert.equal(process.env.NODE_OPTIONS, undefined);
 const version = require('./node_modules/@verjson/identity-contracts/package.json').version;
 fs.writeFileSync('compat-results/observed-version', version);
 fs.writeFileSync('compat-results/service-env.json', JSON.stringify({
@@ -888,7 +901,7 @@ try {
   if (!['EROFS', 'EACCES'].includes(error.code)) throw error;
   fs.writeFileSync('compat-results/git-write-denied', error.code);
 }
-if (process.env.REJECT_COMPATIBILITY === 'true') {
+if (fs.existsSync('reject-compatibility')) {
   console.error('bounded-consumer-failure');
   process.exit(42);
 }
@@ -925,7 +938,8 @@ if [ "${VERJSON_DIAGNOSTIC_MUTATION_CHILD:-false}" != true ]; then
     fail "declared service-enabled compatibility script could not run"
   fi
 fi
-if (cd "$tmp/e2e/consumer" && COMPATIBILITY_ARTIFACT_DIR="$tmp/e2e/consumer/artifacts" COMPATIBILITY_RANGES="$request" EXPECTED_COMPATIBILITY_PROVENANCE_SHA256="$provenance_sha" REJECT_COMPATIBILITY=true bash "$tmp/run-lanes.sh") >"$tmp/e2e/rejected.log" 2>&1; then
+touch "$tmp/e2e/consumer/reject-compatibility"
+if (cd "$tmp/e2e/consumer" && COMPATIBILITY_ARTIFACT_DIR="$tmp/e2e/consumer/artifacts" COMPATIBILITY_RANGES="$request" EXPECTED_COMPATIBILITY_PROVENANCE_SHA256="$provenance_sha" bash "$tmp/run-lanes.sh") >"$tmp/e2e/rejected.log" 2>&1; then
   fail "an in-range incompatible artifact did not fail consumer tests"
 elif grep -qF "command=['npm', 'run', 'test:compat'] exit=42" "$tmp/e2e/rejected.log" \
     && grep -qF "bounded-consumer-failure" "$tmp/e2e/rejected.log" \
@@ -934,6 +948,7 @@ elif grep -qF "command=['npm', 'run', 'test:compat'] exit=42" "$tmp/e2e/rejected
 else
   fail "consumer failure omitted its bounded command context"
 fi
+rm -- "$tmp/e2e/consumer/reject-compatibility"
 if (cd "$tmp/e2e/consumer" && COMPATIBILITY_ARTIFACT_DIR="$tmp/e2e/consumer/artifacts" COMPATIBILITY_RANGES="$request" EXPECTED_COMPATIBILITY_PROVENANCE_SHA256="$provenance_sha" NODE_AUTH_TOKEN=leaked bash "$tmp/run-lanes.sh") >"$tmp/e2e/token.log" 2>&1; then fail "a package credential reached compatibility consumer execution"; elif grep -qF 'credential reached compatibility consumer execution' "$tmp/e2e/token.log"; then pass "consumer execution fails closed on a credential leak"; else fail "token-leak mutation failed for the wrong reason"; fi
 
 real_npm="$host_npm"
@@ -959,12 +974,9 @@ cat > "$tmp/archive-cases/bin/npm" <<'SH'
 #!/usr/bin/env bash
 set -eu
 if [ "${1:-}" = run ] || [ "${1:-}" = pack ]; then
-  if [ -x "$REAL_NPM" ]; then
-    exec "$REAL_NPM" "$@"
-  fi
-  exec node "$REAL_NPM_SANDBOX" "$@"
+  exec node "${0%/*}/../real-npm/bin/npm-cli.js" "$@"
 fi
-printf 'unexpected graph resolution: %s\n' "$*" > "$NPM_GRAPH_RESOLUTION_MARKER"
+printf 'unexpected graph resolution: %s\n' "$*" > npm-graph-resolution
 exit 97
 SH
 chmod +x "$tmp/archive-cases/bin/npm"
@@ -1006,6 +1018,7 @@ prepare_archive_case() {
   cat > "$fixture/test-compat.cjs" <<'JS'
 const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
+const probes = require('./probe-inputs.json');
 const fs = require('node:fs');
 
 assert.equal(require('./node_modules/@verjson/identity-contracts/package.json').version, '0.2.2');
@@ -1013,16 +1026,16 @@ assert.equal(require('cold-cache-public'), 'cold-cache-public-1.4.0');
 assert.equal(process.env.NPM_CONFIG_CACHE, '/dev/shm/npm-cache');
 assert.equal(process.env.npm_config_cache, '/dev/shm/npm-cache');
 assert.equal(process.env.NPM_CONFIG_GLOBALCONFIG, '/dev/shm/npm-globalconfig');
-assert.equal(process.env.NPM_CONFIG_USERCONFIG, '/dev/shm/npm-userconfig');
+assert.equal(process.env.NPM_CONFIG_USERCONFIG, '/dev/null');
 assert.equal(process.env.npm_config_globalconfig, '/dev/shm/npm-globalconfig');
-assert.equal(process.env.npm_config_userconfig, '/dev/shm/npm-userconfig');
+assert.equal(process.env.npm_config_userconfig, '/dev/null');
 fs.mkdirSync(`${process.env.npm_config_cache}/consumer`, {recursive: true});
 fs.writeFileSync(`${process.env.npm_config_cache}/consumer/write-proof`, 'writable');
 childProcess.execFileSync('npm', ['pack', '--silent', '--dry-run'], {stdio: 'pipe'});
-for (const path of process.env.AMBIENT_DIRECTORY_PROBES.split(':')) {
+for (const path of probes.directories) {
   assert.throws(() => fs.readFileSync(`${path}/secret`, 'utf8'));
 }
-for (const path of process.env.AMBIENT_FILE_PROBES.split(':')) {
+for (const path of probes.files) {
   try {
     assert.equal(fs.readFileSync(path, 'utf8'), '');
   } catch (error) {
@@ -1032,15 +1045,15 @@ for (const path of process.env.AMBIENT_FILE_PROBES.split(':')) {
 if (fs.existsSync('ambient-cache-link')) {
   assert.throws(() => fs.readFileSync('ambient-cache-link/secret', 'utf8'));
 }
-if (process.env.PUBLIC_CACHE_SENTINEL) {
+if (probes.publicCacheSentinel) {
   const contentRoot = `${process.env.npm_config_cache}/_cacache/content-v2`;
   assert.equal(
-    fs.readFileSync(`${contentRoot}/${process.env.PUBLIC_CACHE_SENTINEL}`, 'utf8'),
+    fs.readFileSync(`${contentRoot}/${probes.publicCacheSentinel}`, 'utf8'),
     'verified-public-blob\n',
   );
-  fs.writeFileSync(`${contentRoot}/${process.env.PUBLIC_CACHE_SENTINEL}`, 'rewritten\n');
+  fs.writeFileSync(`${contentRoot}/${probes.publicCacheSentinel}`, 'rewritten\n');
   fs.writeFileSync(`${contentRoot}/intruder`, 'consumer-write');
-  if (process.env.PUBLIC_CACHE_RESIDUE) {
+  if (probes.publicCacheResidue) {
     fs.mkdirSync(`${contentRoot}/sealed`, {recursive: true});
     fs.chmodSync(`${contentRoot}/sealed`, 0o000);
   }
@@ -1052,7 +1065,7 @@ const awk = childProcess.spawnSync('awk', ['BEGIN { print "awk-ok" }'], {encodin
 fs.writeFileSync('compat-results/awk', awk.error ? `${awk.error.code}\n` : awk.stdout);
 fs.writeFileSync('compat-results/consumer-ran', 'yes');
 JS
-  python3 - "$fixture" "$mutation" "$request" <<'PY'
+  python3 - "$fixture" "$mutation" "$request" "$ambient_root" "$public_cache_sentinel" <<'PY'
 import base64
 import gzip
 import hashlib
@@ -1065,6 +1078,15 @@ import tarfile
 fixture = pathlib.Path(sys.argv[1])
 mutation = sys.argv[2]
 request = json.loads(sys.argv[3])
+ambient_root = pathlib.Path(sys.argv[4])
+(fixture / "probe-inputs.json").write_text(json.dumps({
+    "directories": [str(ambient_root / name) for name in (
+        "uppercase-cache", "lowercase-cache", "home/.npm")],
+    "files": [str(ambient_root / name) for name in (
+        "global.npmrc", "user.npmrc", "lower-global.npmrc", "lower-user.npmrc", "home/.npmrc")],
+    "publicCacheSentinel": sys.argv[5] if mutation in ("public-cache", "public-cache-residue") else None,
+    "publicCacheResidue": mutation == "public-cache-residue",
+}))
 artifact = fixture / "artifacts" / "lane-0.tgz"
 manifest = {
     "name": "@verjson/identity-contracts",
@@ -1653,13 +1675,15 @@ source = Path(sys.argv[1]).read_text(encoding="utf-8")
 compatibility_start = source.index("def public_cache_bind_targets")
 prefix = source[:compatibility_start]
 compatibility = source[compatibility_start:]
-for needle in (
-    '        "--dir", "/dev/shm/npm-cache",\n',
-    '            "NPM_CONFIG_CACHE": "/dev/shm/npm-cache",\n',
-    '            "npm_config_cache": "/dev/shm/npm-cache",\n',
+for needle, replacement in (
+    ('        "--dir", "/dev/shm/npm-cache",\n', ""),
+    ('        "NPM_CONFIG_CACHE": "/dev/shm/npm-cache",',
+     '        "NPM_CONFIG_CACHE": script_environment.get("NPM_CONFIG_CACHE", "/dev/shm/npm-cache"),'),
+    ('        "npm_config_cache": "/dev/shm/npm-cache",',
+     '        "npm_config_cache": script_environment.get("npm_config_cache", "/dev/shm/npm-cache"),'),
 ):
     assert compatibility.count(needle) == 1
-    compatibility = compatibility.replace(needle, "")
+    compatibility = compatibility.replace(needle, replacement)
 Path(sys.argv[2]).write_text(prefix + compatibility, encoding="utf-8")
 PY
   if VERJSON_DIAGNOSTIC_MUTATION_CHILD=true VERJSON_CACHE_MUTATION_CHILD=true \

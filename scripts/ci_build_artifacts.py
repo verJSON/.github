@@ -7012,6 +7012,7 @@ def run_protected_candidate_plan() -> None:
         "GITHUB_", "RUNNER_", "ACTIONS_", "GH_", "DOCKER_", "AWS_", "GOOGLE_",
         "AZURE_", "GCP_", "COREPACK_", "NPM_CONFIG_", "GIT_CONFIG_",
         "LD_", "DYLD_", "POSTGRES_",
+        "VERJSON_COMPATIBILITY_", "VERJSON_SECRETLESS_", "VERJSON_TYPE_SURFACE_",
     )
     credential_environment_name_pattern = re.compile(
         r"(?:PASS(?:WORD|WD)?|PWD|SECRET|TOKEN|CREDENTIAL|PRIVATE[_-]?KEY|"
