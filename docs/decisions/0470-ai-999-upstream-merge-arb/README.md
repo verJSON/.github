@@ -1,4 +1,4 @@
-# 0468 — Archive the AI CI prerequisite merge review (.github#2455 and #2456)
+# 0470 — Archive the AI CI prerequisite merge review (.github#2455 and #2456)
 
 - **Date:** 2026-12-16
 - **Status:** Recorded source consensus; consumer delivery gates remain pending

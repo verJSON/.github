@@ -1,4 +1,4 @@
-# 0467 — Archive the AI DOCX fidelity merge review (verjson-ai#1001)
+# 0469 — Archive the AI DOCX fidelity merge review (verjson-ai#1001)
 
 - **Date:** 2026-12-16
 - **Status:** Recorded source consensus; consumer delivery gates remain pending

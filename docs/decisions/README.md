@@ -12,8 +12,9 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
-| [0468](0468-ai-999-upstream-merge-arb/README.md) | 2026-12-16 | Archive the AI CI prerequisite merge review (.github#2455 and #2456) |
-| [0467](0467-ai-1001-docx-merge-arb/README.md) | 2026-12-16 | Archive the AI DOCX fidelity merge review (verjson-ai#1001) |
+| [0470](0470-ai-999-upstream-merge-arb/README.md) | 2026-12-16 | Archive the AI CI prerequisite merge review (.github#2455 and #2456) |
+| [0469](0469-ai-1001-docx-merge-arb/README.md) | 2026-12-16 | Archive the AI DOCX fidelity merge review (verjson-ai#1001) |
+| [0467](0467-toquorum-infra-45-nonprod-web-ingress-on-arb/README.md) | 2026-12-16 | Archive the toquorum-infra nonprod web ingress on board (toquorum-infra#45) |
 | [0466](0466-toquorum-infra-42-deployer-acts-as-vm-apply-only-arb/README.md) | 2026-12-16 | Archive the toquorum-infra deployer actAs grant and apply-only operator run board (toquorum-infra#42) |
 | [0465](0465-ai-1002-unicode-merge-arb/README.md) | 2026-12-16 | Archive the AI PDF Unicode merge review (verjson-ai#1002) |
 | [0464](0464-toquorum-1041-nonprod-first-deploy-fixes-arb/README.md) | 2026-12-16 | Archive the toquorum#1041 nonprod first-deploy fixes board (toquorum#1041) |
