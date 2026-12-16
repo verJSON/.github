@@ -1,0 +1,244 @@
+name: Hosted public-image acquisition observation
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - '.github/workflows/docker-hosted-acquisition-canary.yml'
+      - 'scripts/ci-gate/docker-hosted-acquisition-canary.test.py'
+
+permissions: {}
+
+concurrency:
+  group: docker-hosted-observation-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  observe:
+    if: >-
+      github.repository == 'verJSON/.github' &&
+      github.event.repository.private != true &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'diag/2281-docker-hosted'
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' || github.event_name == 'merge_group' || github.event_name == 'pull_request_target') && github.event.repository.private != true && 'ubuntu-24.04' || (fromJSON(vars.CI_LANE_UNTRUSTED || '["ubuntu-24.04"]')) }}
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Observe fixed public digests on one hosted daemon
+        shell: /usr/bin/python3 -I {0}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RUNNER_OS: ${{ runner.os }}
+          RUNNER_TEMP: ${{ runner.temp }}
+          LD_PRELOAD: ''
+          LD_AUDIT: ''
+          LD_LIBRARY_PATH: ''
+        run: |
+          #!/usr/bin/env python3
+          """Bounded acquisition-only observation; never print Docker/configuration output."""
+
+          import json
+          import os
+          from pathlib import Path
+          import pwd
+          import signal
+          import stat
+          import subprocess
+          import tempfile
+          import time
+
+
+          DOCKER = "/usr/bin/docker"
+          SOCKET = "/var/run/docker.sock"
+          ENDPOINT = "unix:///var/run/docker.sock"
+          FIXED_PATH = "/usr/local/bin:/usr/bin:/bin"
+          IMAGES = {
+              "age": "apache/age@sha256:cd6e62c12924b0e04f69f5f23326c94a55ac13e77a66c7594da1c4f4328a397d",
+              "postgres": "docker.io/library/postgres@sha256:3518071376d0b6156b02e1db2747a78511b5b9dc3763cc79c506ebe2dc2ee71c",
+          }
+          MODES = ("default-config", "minimal-environment", "isolated-config")
+
+
+          class DiagnosticError(Exception):
+              """Only fixed application-owned error codes may cross the output boundary."""
+
+
+          def config_presence(environment):
+              home = environment.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir
+              directory = environment.get("DOCKER_CONFIG") or str(Path(home) / ".docker")
+              path = Path(directory) / "config.json"
+              try:
+                  descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+              except FileNotFoundError:
+                  return {"config_exists": False, "auths_present": False, "credential_helper_present": False}
+              except OSError:
+                  raise DiagnosticError("config-unreadable") from None
+              try:
+                  with os.fdopen(descriptor, "rb") as source:
+                      metadata = os.fstat(source.fileno())
+                      if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 65536:
+                          raise DiagnosticError("config-unreadable")
+                      raw = source.read(65537)
+                  if len(raw) > 65536:
+                      raise DiagnosticError("config-unreadable")
+                  config = json.loads(raw)
+                  if not isinstance(config, dict):
+                      raise DiagnosticError("config-malformed")
+                  auths = config.get("auths", {})
+                  helpers = config.get("credHelpers", {})
+                  store = config.get("credsStore", "")
+                  if not isinstance(auths, dict) or not isinstance(helpers, dict) or not isinstance(store, str):
+                      raise DiagnosticError("config-malformed")
+              except (OSError, ValueError, UnicodeError):
+                  raise DiagnosticError("config-malformed") from None
+              return {"config_exists": True, "auths_present": bool(auths), "credential_helper_present": bool(store or helpers)}
+
+
+          def classify(returncode, stderr):
+              if returncode == 0:
+                  return "success"
+              message = stderr.lower()
+              if "unauthorized" in message or "incorrect username or password" in message or "authentication required" in message:
+                  return "auth-rejected"
+              if "toomanyrequests" in message or "too many requests" in message or "rate limit" in message:
+                  return "rate-limited"
+              if "manifest unknown" in message or "manifest not found" in message or "no matching manifest" in message:
+                  return "manifest-unavailable"
+              if "cannot connect to the docker daemon" in message or "permission denied while trying to connect" in message:
+                  return "daemon-unavailable"
+              return "nonzero-unknown"
+
+
+          def remaining_timeout(deadline, maximum):
+              remaining = deadline - time.monotonic()
+              if remaining < 5:
+                  raise DiagnosticError("experiment-budget-exhausted")
+              return min(maximum, remaining)
+
+
+          def daemon_info(environment, deadline):
+              try:
+                  result = subprocess.run(
+                      [DOCKER, "--host", ENDPOINT, "info", "--format", "{{json .ID}}\n{{json .RegistryConfig}}"],
+                      env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+                      text=True, timeout=remaining_timeout(deadline, 15), check=False,
+                  )
+                  if result.returncode != 0:
+                      raise DiagnosticError("daemon-info-failed")
+                  lines = result.stdout.splitlines()
+                  if len(lines) != 2:
+                      raise DiagnosticError("daemon-info-malformed")
+                  identity, registry = (json.loads(line) for line in lines)
+                  if not isinstance(identity, str) or not identity or not isinstance(registry, dict):
+                      raise DiagnosticError("daemon-info-malformed")
+                  mirrors = registry.get("Mirrors", [])
+                  if mirrors is None:
+                      mirrors = []
+                  if not isinstance(mirrors, list) or any(not isinstance(item, str) for item in mirrors):
+                      raise DiagnosticError("daemon-info-malformed")
+                  return identity, len(mirrors)
+              except (OSError, subprocess.TimeoutExpired):
+                  raise DiagnosticError("daemon-info-failed") from None
+              except (ValueError, UnicodeError):
+                  raise DiagnosticError("daemon-info-malformed") from None
+
+
+          def pull(image, mode, environment, deadline, *, reverse=False):
+              started = time.monotonic()
+              try:
+                  result = subprocess.run(
+                      [DOCKER, "--host", ENDPOINT, "pull", "--platform", "linux/amd64", IMAGES[image]],
+                      env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+                      text=True, timeout=remaining_timeout(deadline, 90), check=False,
+                  )
+                  status = result.returncode
+                  reason = classify(status, result.stderr)
+              except subprocess.TimeoutExpired:
+                  status, reason = None, "timeout"
+              except (OSError, UnicodeError):
+                  raise DiagnosticError("docker-capture-failed") from None
+              return {
+                  "image": image, "mode": mode, "reverse_control": reverse,
+                  "exit_status": status, "reason": reason, "timed_out": reason == "timeout",
+                  "elapsed_five_second_buckets": int((time.monotonic() - started) // 5),
+              }
+
+
+          def interrupted(_signum, _frame):
+              raise DiagnosticError("interrupted")
+
+
+          def diagnose(environment):
+              if environment.get("RUNNER_ENVIRONMENT") != "github-hosted" or environment.get("RUNNER_OS") != "Linux":
+                  raise DiagnosticError("hosted-linux-required")
+              try:
+                  if not stat.S_ISSOCK(os.stat(SOCKET).st_mode):
+                      raise DiagnosticError("local-daemon-required")
+              except OSError:
+                  raise DiagnosticError("local-daemon-required") from None
+              runner_temp = Path(environment.get("RUNNER_TEMP", ""))
+              if not runner_temp.is_absolute() or not runner_temp.is_dir():
+                  raise DiagnosticError("runner-temp-required")
+              deadline = time.monotonic() + 780
+              defaults = {"PATH": FIXED_PATH}
+              for key in ("HOME", "DOCKER_CONFIG"):
+                  if environment.get(key):
+                      defaults[key] = environment[key]
+              presence = config_presence(defaults)
+              handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+              try:
+                  with tempfile.TemporaryDirectory(prefix="verjson-docker-observation-", dir=runner_temp) as temporary:
+                      root = Path(temporary)
+                      root.chmod(0o700)
+                      home, config = root / "home", root / "config"
+                      home.mkdir(mode=0o700)
+                      config.mkdir(mode=0o700)
+                      descriptor = os.open(config / "config.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                      with os.fdopen(descriptor, "w") as target:
+                          target.write("{}\n")
+                      isolated = {"PATH": FIXED_PATH, "HOME": str(home), "DOCKER_CONFIG": str(config)}
+                      environments = {"default-config": defaults, "minimal-environment": {"PATH": FIXED_PATH}, "isolated-config": isolated}
+                      daemon, mirrors = daemon_info(isolated, deadline)
+                      observations = []
+                      for image in IMAGES:
+                          for mode in MODES:
+                              observations.append(pull(image, mode, environments[mode], deadline))
+                      # At most ONE decisive pair is repeated in reverse order, keeping
+                      # eight pulls plus two info calls inside the 13-minute process cap.
+                      for image in IMAGES:
+                          baseline = [row for row in observations if row["image"] == image]
+                          reference = baseline[-1]
+                          differing = next((row for row in baseline[:-1] if row["reason"] != reference["reason"]), None)
+                          if differing is not None:
+                              for mode in (reference["mode"], differing["mode"]):
+                                  observations.append(pull(image, mode, environments[mode], deadline, reverse=True))
+                              break
+                      final_daemon, final_mirrors = daemon_info(isolated, deadline)
+                      if final_daemon != daemon or final_mirrors != mirrors:
+                          raise DiagnosticError("daemon-changed-during-observation")
+                      return {
+                          "schema_version": 1, "same_daemon": True,
+                          "default_config_presence": presence,
+                          "registry_mirrors_present": mirrors != 0, "registry_mirror_count": mirrors,
+                          "observations": observations,
+                      }
+              finally:
+                  for sig, previous in handlers.items():
+                      signal.signal(sig, previous)
+
+
+          def main():
+              try:
+                  report = diagnose(os.environ)
+              except DiagnosticError as error:
+                  print(json.dumps({"schema_version": 1, "error": str(error)}, sort_keys=True))
+                  return 1
+              except Exception:
+                  print(json.dumps({"schema_version": 1, "error": "diagnostic-internal-failure"}, sort_keys=True))
+                  return 1
+              print(json.dumps(report, sort_keys=True))
+              return 0
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
