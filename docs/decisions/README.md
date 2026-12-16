@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0460](0460-toquorum-1035-clarity-privacy-notice-arb/README.md) | 2026-12-16 | Archive the toquorum Clarity privacy notice board (toquorum#1035) |
 | [0459](0459-toquorum-1038-clarity-page-allowlist-post-rebase-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist post-rebase delta board (toquorum#1038) |
 | [0458](0458-toquorum-1038-clarity-page-allowlist-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist on @verjson/consent 0.3.0 board (toquorum#1038) |
 | [0457](0457-toquorum-1036-nonprod-seed-and-smoke-identities-arb/README.md) | 2026-12-15 | Archive the toquorum#1036 nonprod seed and smoke identities board (toquorum#1036) |
