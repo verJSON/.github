@@ -132,3 +132,20 @@ change is still rejected.
   its value; report independent prerequisite failures together instead of
   stopping at the first; break ties in the nearest-image message toward
   `suspended`.
+
+## 2026-12-16 — Review the expiring suspension acknowledgement
+
+The recorded acknowledgement expired on December 3 and correctly failed the
+platform CI guard. A fresh read-only check of ruleset `18098028` against the
+derived suspended image found no differences in asserted fields. Issue #1933
+remains open and the ruleset remains disabled under its owner-directed hold.
+The unpinned live field
+`rules[3].parameters.require_extra_approval_for_unattributed_changes` is `true`;
+its semantics remain outside this image contract, as the residual above records.
+
+Renew this single acknowledgement through January 15, 2027, thirty days after
+this review date, following Decision 4. Retain the finding, fingerprint, issue,
+stale-entry detection and expiry guard. This neither restores branch protection
+nor establishes that disabled protection is safe; the deletion, force-push and
+approval risks recorded in #1933 remain. No live ruleset is changed. Every other
+audit finding retains its own independent adjudication and expiry.
