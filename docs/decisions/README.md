@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0464](0464-toquorum-1041-nonprod-first-deploy-fixes-arb/README.md) | 2026-12-16 | Archive the toquorum#1041 nonprod first-deploy fixes board (toquorum#1041) |
 | [0463](0463-toquorum-infra-40-nonprod-gate-replication-arb/README.md) | 2026-12-16 | Archive the toquorum-infra nonprod preview gate replication fix board (toquorum-infra#40) |
 | [0462](0462-toquorum-infra-38-nonprod-npm-config-arb/README.md) | 2026-12-16 | Archive the toquorum-infra nonprod operator script npm config fix board (toquorum-infra#38) |
 | [0461](0461-toquorum-1040-consent-browser-check-arb/README.md) | 2026-12-16 | Archive the toquorum consent browser check board (toquorum#1040) |
