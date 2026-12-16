@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0461](0461-toquorum-1040-consent-browser-check-arb/README.md) | 2026-12-16 | Archive the toquorum consent browser check board (toquorum#1040) |
 | [0460](0460-toquorum-1035-clarity-privacy-notice-arb/README.md) | 2026-12-16 | Archive the toquorum Clarity privacy notice board (toquorum#1035) |
 | [0459](0459-toquorum-1038-clarity-page-allowlist-post-rebase-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist post-rebase delta board (toquorum#1038) |
 | [0458](0458-toquorum-1038-clarity-page-allowlist-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist on @verjson/consent 0.3.0 board (toquorum#1038) |
