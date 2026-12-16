@@ -2521,6 +2521,7 @@ jobs:
           [[ "$JOB_WORKFLOW_SHA" =~ ^[0123456789abcdef]{40}$ ]]
           [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]
           curl --fail --silent --show-error --location "https://raw.githubusercontent.com/Verjson/.github/${JOB_WORKFLOW_SHA}/scripts/ci_postgres_sandbox.py" -o "$RUNNER_TEMP/ci_postgres_sandbox.py"
+          curl --fail --silent --show-error --location "https://raw.githubusercontent.com/Verjson/.github/${JOB_WORKFLOW_SHA}/scripts/ci_public_image_acquisition.py" -o "$RUNNER_TEMP/ci_public_image_acquisition.py"
           curl --fail --silent --show-error --location "https://raw.githubusercontent.com/Verjson/.github/${JOB_WORKFLOW_SHA}/config/ci-sandbox-profiles.json" -o "$RUNNER_TEMP/ci-sandbox-profiles.json"
           python3 -I "$RUNNER_TEMP/ci_postgres_sandbox.py" validate \
             --profile "$POSTGRES_PROFILE" \

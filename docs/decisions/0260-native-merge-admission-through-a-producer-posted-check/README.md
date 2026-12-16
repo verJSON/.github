@@ -1010,3 +1010,7 @@ classified as refusals).
 `python3 scripts/ci-gate/merge-admission-outage.test.py`, all in the `merge-gate` group.
 The fingerprint was read twice, a minute apart, for six live open heads in `verjson-ci`
 and this repository, and was identical each time.
+
+## Correction 2026-12-16 — include the public-image observation reporter
+
+The branch-scoped public-image observation workflow in [PR #2464](https://github.com/verJSON/.github/pull/2464) reports a check on its pull-request head. Its completion therefore belongs in this repository's producer trigger list under action 5, even though its job has empty permissions and performs no checkout. Register its exact workflow name; the existing derived coverage test rejects the omitted registration. Evaluation, approval, sweep and fail-closed semantics are unchanged.

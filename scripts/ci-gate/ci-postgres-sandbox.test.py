@@ -906,7 +906,7 @@ class PostgresSandboxProfileTests(unittest.TestCase):
             with self.subTest(failure=label), tempfile.TemporaryDirectory() as directory:
                 runner = Path(directory)
                 state_file = runner / "ci-postgres-sandbox-state.json"
-                with fault(), patch.object(ci_postgres_sandbox, "_run_docker") as docker:
+                with fault(), patch.object(ci_postgres_sandbox, "_acquire_public_image"), patch.object(ci_postgres_sandbox, "_run_docker") as docker:
                     with self.assertRaisesRegex(OSError, f"^{label} failed$"):
                         ci_postgres_sandbox.provision_profile(
                             "postgres-17.11",
@@ -928,6 +928,7 @@ class PostgresSandboxProfileTests(unittest.TestCase):
             runner = Path(directory)
             with (
                 patch.object(Path, "mkdir", new=fail_socket_mkdir),
+                patch.object(ci_postgres_sandbox, "_acquire_public_image"),
                 patch.object(ci_postgres_sandbox.shutil, "rmtree", side_effect=PermissionError("cleanup denied")),
                 self.assertRaisesRegex(OSError, "socket mkdir failed") as raised,
             ):

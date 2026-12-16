@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0472](0472-pg-public-acquisition-merge-arb/README.md) | 2026-12-16 | Archive the public Postgres acquisition merge review |
 | [0471](0471-ai-999-compatibility-startup-merge-arb/README.md) | 2026-12-16 | Archive the AI compatibility startup merge review |
 | [0470](0470-ai-999-upstream-merge-arb/README.md) | 2026-12-16 | Archive the AI CI prerequisite merge review (.github#2455 and #2456) |
 | [0469](0469-ai-1001-docx-merge-arb/README.md) | 2026-12-16 | Archive the AI DOCX fidelity merge review (verjson-ai#1001) |
