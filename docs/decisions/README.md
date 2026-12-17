@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0478](0478-docs-99-nonprod-access-gate-guide-arb/README.md) | 2026-12-17 | Archive the nonprod access gate guide board (verjson-docs#99) |
 | [0477](0477-anonymous-generic-service-merge-arb/README.md) | 2026-12-17 | Archive the anonymous generic-service source review |
 | [0476](0476-build-test-timeout-merge-arb/README.md) | 2026-12-17 | Archive the build-test timeout source review |
 | [0475](0475-acquisition-diagnostics-merge-arb/README.md) | 2026-12-17 | Archive the bounded acquisition diagnostics merge review |
