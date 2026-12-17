@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0499](0499-ai-1013-dev-glob-minimatch-advisories-arb/README.md) | 2026-12-17 | Archive the dev glob and minimatch advisories board (verjson-ai#1013) |
 | [0497](0497-editor-585-suggesting-mode-drag-feedback-arb/README.md) | 2026-12-17 | Archive the verjson-editor Suggesting-mode drag feedback board (verjson-editor#585) |
 | [0496](0496-ai-1010-next-duplicate-identity-arb/README.md) | 2026-12-17 | Archive the NEXT duplicate identity hotfix board (verjson-ai#1010) |
 | [0495](0495-editor-581-renovate-batch-3-arb/README.md) | 2026-12-17 | Archive the third verjson-editor Renovate batch board (verjson-editor#581) |
