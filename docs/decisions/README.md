@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0496](0496-ai-1010-next-duplicate-identity-arb/README.md) | 2026-12-17 | Archive the NEXT duplicate identity hotfix board (verjson-ai#1010) |
 | [0495](0495-editor-581-renovate-batch-3-arb/README.md) | 2026-12-17 | Archive the third verjson-editor Renovate batch board (verjson-editor#581) |
 | [0494](0494-ai-1003-1004-pdf-tracking-and-style-budget-arb/README.md) | 2026-12-17 | Archive the native PDF tracking and style-budget fixes board (verjson-ai#1003 and #1004) |
 | [0493](0493-cli-489-mesh-only-fleet-ssh-arb/README.md) | 2026-12-17 | Archive the mesh-only SSH for the fleet (ADR 0057) board (verjson-cli#489) |
