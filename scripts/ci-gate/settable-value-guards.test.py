@@ -58,7 +58,9 @@ NON_ASCII_PROBES = ("\u00e9", "\uff41", "\uff21", "\u0663", "\uff13", "\u00a0")
 # Each unreadable guard reviewed by its exact text at its site: an edit to the
 # pattern, including a range added around a reviewed expansion, changes the
 # key and fails, and an entry that no longer matches a guard fails too.
-GUARD_COUNT = 575
+# The build-test timeout override (#2386) adds one enumerated ASCII guard
+# in each of the canonical and generated protected Node workflows.
+GUARD_COUNT = 577
 REASON_C = "CONTRACT_REF is the contract SHA the generator validated as 40 lowercase hex and embedded. "
 REASON_A = "accepted is generated_set_check argument 5; every call's literal argument is itself scanned as an argument guard. "
 REASON_P = "consumer_pattern is stamp_before argument 2; every call's literal argument is itself scanned as an argument guard. "

@@ -13,3 +13,5 @@ remove the override after hosted evidence confirms the underlying runtime fix.
 
 Keep the deferral report first and run timeout validation only on the existing
 eligible execution path, preserving report-only deferred CI.
+Use literal ASCII digits in every locale and review the two new canonical and
+protected guard inventory entries.
