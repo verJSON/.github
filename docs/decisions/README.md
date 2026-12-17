@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0491](0491-cli-487-gitlab-90-file-log-retention-arb/README.md) | 2026-12-17 | Archive the GitLab 90-file log retention board (verjson-cli#487) |
 | [0490](0490-cli-485-accounts-image-pin-ui-arb/README.md) | 2026-12-17 | Archive the verjson-cli accounts-host image pin for the operator UI redesign board (verjson-cli#485) |
 | [0489](0489-editor-578-suggesting-mode-drops-arb/README.md) | 2026-12-17 | Archive the verjson-editor Suggesting-mode drops board (verjson-editor#578) |
 | [0488](0488-access-88-operator-ui-redesign-arb/README.md) | 2026-12-17 | Archive the verjson-access operator UI redesign board (verjson-access#88) |
