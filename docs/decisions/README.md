@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0494](0494-ai-1003-1004-pdf-tracking-and-style-budget-arb/README.md) | 2026-12-17 | Archive the native PDF tracking and style-budget fixes board (verjson-ai#1003 and #1004) |
 | [0493](0493-cli-489-mesh-only-fleet-ssh-arb/README.md) | 2026-12-17 | Archive the mesh-only SSH for the fleet (ADR 0057) board (verjson-cli#489) |
 | [0492](0492-vpn-36-fleet-admins-ssh-as-code-arb/README.md) | 2026-12-17 | Archive the fleet-admins SSH to every fleet host as code board (verjson-vpn-policy#36) |
 | [0491](0491-cli-487-gitlab-90-file-log-retention-arb/README.md) | 2026-12-17 | Archive the GitLab 90-file log retention board (verjson-cli#487) |
