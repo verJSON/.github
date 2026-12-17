@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0490](0490-cli-485-accounts-image-pin-ui-arb/README.md) | 2026-12-17 | Archive the verjson-cli accounts-host image pin for the operator UI redesign board (verjson-cli#485) |
 | [0489](0489-editor-578-suggesting-mode-drops-arb/README.md) | 2026-12-17 | Archive the verjson-editor Suggesting-mode drops board (verjson-editor#578) |
 | [0488](0488-access-88-operator-ui-redesign-arb/README.md) | 2026-12-17 | Archive the verjson-access operator UI redesign board (verjson-access#88) |
 | [0487](0487-toquorum-1051-editor-source-text-mode-arb/README.md) | 2026-12-17 | Archive the toquorum adoption of @verjson/editor 1.1.0 source-text mode board (toquorum#1051) |
