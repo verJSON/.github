@@ -1,0 +1,52 @@
+# STAGED DIAGNOSTIC ONLY — draft + hold; do not merge or adopt this pin.
+name: Diagnostic anonymous service workflow call
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+  packages: read
+  statuses: read
+
+jobs:
+  legacy-generic-service:
+    if: github.repository == 'verJSON/.github' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: Verjson/.github/.github/workflows/node-ci.yml@3ef8b67b1a1060a58fbc0c8fafff3931509279bc
+    secrets:
+      NODE_AUTH_TOKEN: ${{ github.token }}
+    with:
+      node-version: '24'
+      scope: ''
+      cache: false
+      secretless-pr: true
+      approved-internal-packages: ''
+      secretless-ci-script-plan: '[{"script":"test:workflow-call-service-canary","requiresServices":true}]'
+      anonymous-service-images: false
+      db-image: docker.io/library/postgres@sha256:3518071376d0b6156b02e1db2747a78511b5b9dc3763cc79c506ebe2dc2ee71c
+      db-host: loopback
+      db-env: |
+        POSTGRES_USER=canary
+        POSTGRES_DB=canary
+        POSTGRES_HOST_AUTH_METHOD=trust
+
+  anonymous-generic-service:
+    if: github.repository == 'verJSON/.github' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: Verjson/.github/.github/workflows/node-ci.yml@3ef8b67b1a1060a58fbc0c8fafff3931509279bc
+    secrets:
+      NODE_AUTH_TOKEN: ${{ github.token }}
+    with:
+      node-version: '24'
+      scope: ''
+      cache: false
+      secretless-pr: true
+      approved-internal-packages: ''
+      secretless-ci-script-plan: '[{"script":"test:workflow-call-service-canary","requiresServices":true}]'
+      anonymous-service-images: true
+      db-image: docker.io/library/postgres@sha256:3518071376d0b6156b02e1db2747a78511b5b9dc3763cc79c506ebe2dc2ee71c
+      db-host: loopback
+      db-env: |
+        POSTGRES_USER=canary
+        POSTGRES_DB=canary
+        POSTGRES_HOST_AUTH_METHOD=trust
