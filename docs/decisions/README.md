@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0485](0485-editor-570-renovate-batch-2-arb/README.md) | 2026-12-17 | Archive the second verjson-editor Renovate batch board (verjson-editor#570) |
 | [0484](0484-editor-574-source-text-mode-arb/README.md) | 2026-12-17 | Archive the verjson-editor source-text mode and prosemirror-view 1.44 board (verjson-editor#574) |
 | [0483](0483-ids-6-mesh-only-administration-arb/README.md) | 2026-12-17 | Archive the mesh-only Keycloak administration board (verjson-identity-server#6) |
 | [0482](0482-vpn-34-identity-admin-https-mesh-arb/README.md) | 2026-12-17 | Archive the identity admin console mesh rule board (verjson-vpn-policy#34) |
