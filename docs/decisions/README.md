@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0481](0481-toquorum-1046-renovate-batch-arb/README.md) | 2026-12-17 | Archive the toquorum Renovate batch board (toquorum#1046) |
 | [0480](0480-toquorum-1043-consent-check-access-redirects-arb/README.md) | 2026-12-17 | Archive the toquorum consent check Access redirects board (toquorum#1043) |
 | [0479](0479-editor-570-renovate-batch-2-arb/README.md) | 2026-12-17 | Archive the second verjson-editor Renovate batch board (verjson-editor#570) |
 | [0478](0478-docs-99-nonprod-access-gate-guide-arb/README.md) | 2026-12-17 | Archive the nonprod access gate guide board (verjson-docs#99) |
