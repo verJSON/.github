@@ -122,10 +122,63 @@ for workflow in "$ci" "$release"; do
   fi
 done
 
-[ "$(grep -cF 'timeout-minutes: ${{ inputs.timeout-minutes }}' "$ci")" -eq 3 ] \
-  && ! grep -qF 'cleanup-secretless-transfer:' "$ci" \
-  && pass "node-ci bounds eligibility, acquisition, and build-test jobs" \
-  || fail "node-ci does not apply the caller bound to every job"
+python3 - "$root" <<'PY'
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import yaml
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "scripts/ci-gate/conformance"))
+from expressions import Evaluator
+
+for path in (".github/workflows/node-ci.yml", ".github/workflows/node-ci-protected.yml",
+             "scripts/ci-gate/conformance/regressions/node-ci-pre-adr-0178.yml"):
+    workflow = yaml.safe_load((root / path).read_text())
+    inputs = workflow[True]["workflow_call"]["inputs"]
+    override = inputs.get("build-test-timeout-minutes")
+    assert override and override["type"] == "number" and override["default"] == 0, path
+    jobs = workflow["jobs"]
+    for name in ("eligibility", "acquire-secretless-dependencies"):
+        assert jobs[name]["timeout-minutes"] == "${{ inputs.timeout-minutes }}", (path, name)
+    expression = jobs["build-test"]["timeout-minutes"][3:-2].strip()
+    for shared, requested, expected in ((30, 0, 30), (47, 0, 47), (30, 45, 45), (47, 75, 75), (47, 1, 1), (47, 360, 360)):
+        bindings = {"inputs.timeout-minutes": shared, "inputs.build-test-timeout-minutes": requested}
+        assert Evaluator(bindings).evaluate(f"({expression}) == {expected}"), (path, shared, requested)
+    authorize = next(step for step in jobs["build-test"]["steps"]
+                     if step.get("name") == "Authorize producer or consumer from immutable policy")
+    for name in ("timeout-minutes", "build-test-timeout-minutes"):
+        key = "BUILD_ARTIFACT_RUNTIME_INPUT_" + name.upper().replace("-", "_")
+        assert authorize["env"][key] == "${{ toJSON(inputs." + name + ") }}", (path, name)
+    guard = next(step for step in jobs["build-test"]["steps"]
+                 if step.get("name") == "Validate build-test timeout override")
+    assert guard["env"]["BUILD_TEST_TIMEOUT"] == "${{ toJSON(inputs.build-test-timeout-minutes) }}", path
+    for value in (0, 1, 360, -1, 361, 1.5, True, None, "60", 10 ** 30):
+        result = subprocess.run(["bash", "-c", guard["run"]], capture_output=True, text=True,
+                                env={**os.environ, "BUILD_TEST_TIMEOUT": json.dumps(value)})
+        valid = type(value) is int and 0 <= value <= 360
+        assert (result.returncode == 0) == valid, (path, value, result.stderr)
+        if not valid:
+            assert "build-test-timeout-minutes must be an integer from 0 to 360" in result.stderr
+    assert "cleanup-secretless-transfer" not in jobs, path
+
+examples = re.findall(r"```yaml\n(.*?)\n```", (root / "docs/node-workflows.md").read_text(), re.S)
+caller = next(yaml.safe_load(example)["jobs"]["browser"] for example in examples
+              if "matrix.build-timeout" in example)
+assert caller["with"]["timeout-minutes"] == 30
+assert caller["with"]["build-test-timeout-minutes"] == "${{ matrix.build-timeout }}"
+for leg, expected in zip(caller["strategy"]["matrix"]["include"], (45, 30), strict=True):
+    bindings = {"inputs.timeout-minutes": 30, "inputs.build-test-timeout-minutes": leg["build-timeout"]}
+    assert Evaluator(bindings).evaluate(f"({expression}) == {expected}"), leg
+PY
+if [ "$?" -eq 0 ]; then
+  pass "node-ci preserves setup bounds and validates a build-only timeout with shared fallback"
+else
+  fail "node-ci build-test timeout override contract failed"
+fi
 python3 - "$release" <<'PY'
 from pathlib import Path
 import sys

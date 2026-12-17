@@ -87,6 +87,7 @@ RUNTIME_INPUT_DEFAULTS: dict[str, Any] = {
     "ci-level-fail-fast": True,
     "node-version": "24",
     "timeout-minutes": 30,
+    "build-test-timeout-minutes": 0,
     "cache": False,
     "cache-max-mb": 1024,
     "cache-dependency-path": "package-lock.json",

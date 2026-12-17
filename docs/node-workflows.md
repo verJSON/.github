@@ -12,6 +12,37 @@ jobs:
       timeout-minutes: 45
 ```
 
+For a temporarily slow browser shard, `node-ci.yml` also accepts numeric
+`build-test-timeout-minutes`. It changes only the `build-test` job budget;
+eligibility and dependency acquisition keep `timeout-minutes`. The default `0`
+inherits that shared input, including a nondefault value. Overrides must be
+integer minutes from 1 to 360; negative, fractional or larger values fail.
+For a caller matrix, opt in only on the affected leg:
+
+```yaml
+jobs:
+  browser:
+    strategy:
+      matrix:
+        include:
+          - browser: chromium
+            build-timeout: 45
+          - browser: firefox
+            build-timeout: 0
+    uses: Verjson/.github/.github/workflows/node-ci.yml@<release-commit-sha>
+    with:
+      timeout-minutes: 30
+      build-test-timeout-minutes: ${{ matrix.build-timeout }}
+```
+
+Typed `ci-levels.json` callers can set the same numeric input on just the
+affected level using the existing SHA + `--levels` generator. No test selection,
+per-test timeout, assertion, runner selection, job name or required check changes.
+Remove this temporary opt-in once the underlying test-runtime issues are fixed
+and representative GitHub-hosted runs consistently finish below 30 minutes
+with headroom and coverage intact. This is a job budget, not a higher default
+or evidence that the slow tests are fixed; `node-release.yml` is unchanged.
+
 Both workflows default GitHub Actions cache transfer **off** on the persistent
 self-hosted pool. The runner's local npm download cache remains available, while
 the accumulated cross-repository cache is never restored from or uploaded to
