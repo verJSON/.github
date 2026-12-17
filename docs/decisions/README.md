@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0488](0488-access-88-operator-ui-redesign-arb/README.md) | 2026-12-17 | Archive the verjson-access operator UI redesign board (verjson-access#88) |
 | [0487](0487-toquorum-1051-editor-source-text-mode-arb/README.md) | 2026-12-17 | Archive the toquorum adoption of @verjson/editor 1.1.0 source-text mode board (toquorum#1051) |
 | [0486](0486-docs-101-lightkeeper-admin-exception-arb/README.md) | 2026-12-17 | Archive the Lightkeeper admin-group exception (ADR 0037) board (verjson-docs#101) |
 | [0485](0485-editor-570-renovate-batch-2-arb/README.md) | 2026-12-17 | Archive the verjson-editor publish guard, toolbar flake and docs board (verjson-editor#576) |
