@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0500](0500-ai-1009-typescript-eslint-8-76-arb/README.md) | 2026-12-17 | Archive the typescript-eslint 8.76 range board (verjson-ai#1009) |
 | [0499](0499-ai-1013-dev-glob-minimatch-advisories-arb/README.md) | 2026-12-17 | Archive the dev glob and minimatch advisories board (verjson-ai#1013) |
 | [0498](0498-editor-586-pdf-wide-table-policy-arb/README.md) | 2026-12-17 | Archive the verjson-editor PDF wide-table policy (editor ADR 0063) board (verjson-editor#586) |
 | [0497](0497-editor-585-suggesting-mode-drag-feedback-arb/README.md) | 2026-12-17 | Archive the verjson-editor Suggesting-mode drag feedback board (verjson-editor#585) |
