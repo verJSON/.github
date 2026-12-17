@@ -13,7 +13,7 @@ Reverse-chronological index of org-level decisions.
 | # | Date | Decision |
 |---|------|----------|
 | [0486](0486-docs-101-lightkeeper-admin-exception-arb/README.md) | 2026-12-17 | Archive the Lightkeeper admin-group exception (ADR 0037) board (verjson-docs#101) |
-| [0485](0485-editor-576-guards-flake-docs-arb/README.md) | 2026-12-17 | Archive the verjson-editor publish guard, toolbar flake and docs board (verjson-editor#576) |
+| [0485](0485-editor-570-renovate-batch-2-arb/README.md) | 2026-12-17 | Archive the verjson-editor publish guard, toolbar flake and docs board (verjson-editor#576) |
 | [0484](0484-editor-574-source-text-mode-arb/README.md) | 2026-12-17 | Archive the verjson-editor source-text mode and prosemirror-view 1.44 board (verjson-editor#574) |
 | [0483](0483-ids-6-mesh-only-administration-arb/README.md) | 2026-12-17 | Archive the mesh-only Keycloak administration board (verjson-identity-server#6) |
 | [0482](0482-vpn-34-identity-admin-https-mesh-arb/README.md) | 2026-12-17 | Archive the identity admin console mesh rule board (verjson-vpn-policy#34) |
