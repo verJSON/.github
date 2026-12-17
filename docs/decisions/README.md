@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0477](0477-anonymous-generic-service-merge-arb/README.md) | 2026-12-17 | Archive the anonymous generic-service source review |
 | [0476](0476-build-test-timeout-merge-arb/README.md) | 2026-12-17 | Archive the build-test timeout source review |
 | [0475](0475-acquisition-diagnostics-merge-arb/README.md) | 2026-12-17 | Archive the bounded acquisition diagnostics merge review |
 | [0474](0474-release-workspace-merge-arb/README.md) | 2026-12-17 | Archive the release verification workspace merge review |
