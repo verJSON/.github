@@ -833,12 +833,27 @@ def scan_registered_python_shell(source, text, literal, function):
         and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
     ]
     expected = ast.parse(f"['/usr/bin/bash', '-c', {literal}]", mode="eval").body
+    controlled = ast.parse(
+        f"['/usr/bin/bash' if os.environ.get('ANONYMOUS_IMAGES') == 'true' else selected_bash, '-c', {literal}]",
+        mode="eval",
+    ).body
+    controlled_choice = (len(calls) == 1 and calls[0].args
+                         and ast.dump(calls[0].args[0]) == ast.dump(controlled))
     if (len(calls) != 1 or not calls[0].args
-            or ast.dump(calls[0].args[0]) != ast.dump(expected)):
+            or not (ast.dump(calls[0].args[0]) == ast.dump(expected) or controlled_choice)):
         raise ValueError(f"{source}: {literal} source binding must be {function}'s exact Bash -c input")
     if functions[0].decorator_list:
         raise ValueError(f"{source}: {function} source binding cannot be decorated")
     permitted = {id(assignments[0].targets[0]), id(functions[0])}
+    guarded_names = (literal, function)
+    if controlled_choice:
+        parameters = functions[0].args
+        if (len(parameters.args) != 2 or parameters.args[1].arg != "selected_bash"
+                or parameters.posonlyargs or parameters.kwonlyargs or parameters.defaults
+                or parameters.vararg or parameters.kwarg):
+            raise ValueError(f"{source}: selected_bash source binding must be an explicit parameter")
+        permitted.add(id(parameters.args[1]))
+        guarded_names += ("selected_bash",)
     for node in ast.walk(document):
         name = None
         if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
@@ -854,7 +869,7 @@ def scan_registered_python_shell(source, text, literal, function):
             if node.name == "*":
                 raise ValueError(f"{source}: wildcard import makes registered source binding unknown")
             name = node.asname or node.name.split(".", 1)[0]
-        if name in (literal, function) and id(node) not in permitted:
+        if name in guarded_names and id(node) not in permitted:
             raise ValueError(f"{source}: unsupported {name} source binding at line {node.lineno}")
     scope = next(child for child in symbols.get_children()
                  if child.get_name() == function and child.get_type() == "function")

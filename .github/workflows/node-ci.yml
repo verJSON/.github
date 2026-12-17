@@ -3156,7 +3156,7 @@ jobs:
           try:
               for name, digest in {
                   "ci_public_image_acquisition.py": "4dc8e72d8e0bc09390b0246b1e24f58fbe8954de92dd68f43eb6ef616af5a4dd",
-                  "ci_anonymous_service_images.py": "5c5b69c546e20303c11d3b24b1fa21d52a30d50bca15511ff47283d75f3e3ba5",
+                  "ci_anonymous_service_images.py": "173ddac0b53258e481f4bb72fa21c880d3332bf90b93d8c7a1a4d9504ec57c5e",
               }.items():
                   fd = os.open(os.path.join(sys.argv[1], name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
                   with os.fdopen(fd, "rb") as source:
@@ -3221,7 +3221,7 @@ jobs:
             printf '%s' "$container_scope" | sha256sum | cut -c1-12)"
           docker_env=()
           db_env_lines=()
-          python3 -I "$SERVICE_IMAGE_HELPER" validate-env database
+          python3 -I "$SERVICE_IMAGE_HELPER" validate-env database "$BASH"
           while IFS= read -r line; do
             case "${line#"${line%%[![:space:]]*}"}" in
               ''|'#'*) continue ;;
@@ -3539,7 +3539,7 @@ jobs:
             printf '%s' "$container_scope" | sha256sum | cut -c1-12)"
           docker_env=()
           cache_env_lines=()
-          python3 -I "$SERVICE_IMAGE_HELPER" validate-env cache
+          python3 -I "$SERVICE_IMAGE_HELPER" validate-env cache "$BASH"
           while IFS= read -r line; do
             case "${line#"${line%%[![:space:]]*}"}" in
               ''|'#'*) continue ;;

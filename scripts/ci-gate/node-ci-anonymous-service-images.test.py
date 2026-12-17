@@ -6,6 +6,7 @@ import importlib.util
 import io
 import contextlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -100,7 +101,12 @@ from pathlib import Path
 ORIGINAL_RUN = subprocess.run
 
 def docker(command, **options):
-    if command[0] == "/usr/bin/bash":
+    if command[0] in ("/usr/bin/bash", os.environ.get("FIXTURE_SELECTED_BASH")):
+        if command[0] == "/usr/bin/bash" and os.environ.get("FORBID_FIXED_VALIDATION"):
+            raise FileNotFoundError("fixture has no fixed validation Bash")
+        if os.environ.get("VALIDATION_EXEC_LOG"):
+            with open(os.environ["VALIDATION_EXEC_LOG"], "a") as output:
+                output.write(json.dumps(command[0]) + "\n")
         return ORIGINAL_RUN(command, **options)
     outer = os.environ
     environment = options.get("env", dict(outer))
@@ -187,9 +193,9 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
                             "DOCKER_CONFIG": "/synthetic-auth-config"}
         self.steps = workflow()["jobs"]["build-test"]["steps"]
 
-    def run_step(self, name, **environment):
+    def run_step(self, name, *, interpreter="bash", **environment):
         body = next(step["run"] for step in self.steps if step.get("name") == name)
-        result = subprocess.run(["bash", "-c", body], env={**self.environment, **environment}, capture_output=True, text=True, timeout=30)
+        result = subprocess.run([interpreter, "-c", body], env={**self.environment, **environment}, capture_output=True, text=True, timeout=30)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         return result, calls
 
@@ -211,6 +217,34 @@ os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
                     self.assertEqual(set(call["environment"]), {"PATH", "HOME", "DOCKER_CONFIG"})
                     self.assertNotIn("synthetic-private-context", call["environment"].values())
                 self.assertEqual(calls[-1]["command"][3:5], ["rm", "-f"])
+
+    def test_legacy_validation_reexecutes_configured_parent_bash_without_fixed_path(self):
+        selected = self.root / "configured bash"
+        shutil.copy2(shutil.which("bash"), selected)
+        validation_log = self.root / "validation.jsonl"
+        for family in ("database", "cache"):
+            with self.subTest(family=family):
+                validation_log.write_text("")
+                result, calls = self.run_step(f"Start {family} service", interpreter=str(selected),
+                    ANONYMOUS_IMAGES="false", FIXTURE_SELECTED_BASH=str(selected),
+                    FORBID_FIXED_VALIDATION="1", VALIDATION_EXEC_LOG=str(validation_log),
+                    DB_ENV="BASH=/untrusted-db-executable", CACHE_ENV="BASH=/untrusted-cache-executable")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([json.loads(line) for line in validation_log.read_text().splitlines()], [str(selected)])
+                self.assertTrue(calls)
+
+    def test_anonymous_validation_cannot_use_configured_parent_or_service_data_as_executable(self):
+        selected = self.root / "configured bash"
+        shutil.copy2(shutil.which("bash"), selected)
+        validation_log = self.root / "validation.jsonl"
+        for family in ("database", "cache"):
+            with self.subTest(family=family):
+                validation_log.write_text("")
+                result, _ = self.run_step(f"Start {family} service", interpreter=str(selected),
+                    FIXTURE_SELECTED_BASH=str(selected), VALIDATION_EXEC_LOG=str(validation_log),
+                    DB_ENV="BASH=/untrusted-db-executable", CACHE_ENV="BASH=/untrusted-cache-executable")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual([json.loads(line) for line in validation_log.read_text().splitlines()], ["/usr/bin/bash"])
 
     def test_false_keeps_private_image_and_ambient_client_context(self):
         result, calls = self.run_step("Start database service", ANONYMOUS_IMAGES="false", DB_IMAGE="ghcr.io/private/example:current")
@@ -348,9 +382,56 @@ class AnonymousServiceAdapterTests(unittest.TestCase):
     def invoke(self, arguments, side_effect=None):
         output, error = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, self.environment, clear=True), contextlib.redirect_stdout(output), contextlib.redirect_stderr(error):
-            with mock.patch.object(self.module.subprocess, "run", side_effect=side_effect) as run:
+            with mock.patch.object(self.module.subprocess, "run", side_effect=side_effect,
+                                   return_value=subprocess.CompletedProcess([], 0)) as run:
                 status = self.module.main(arguments)
         return status, output.getvalue(), error.getvalue(), run
+
+    def selected_bash(self):
+        selected = self.root / "selected bash"
+        shutil.copy2(shutil.which("bash"), selected)
+        return str(selected)
+
+    def test_legacy_validation_uses_explicit_selected_executable(self):
+        selected = self.selected_bash()
+        self.environment["ANONYMOUS_IMAGES"] = "false"
+        status, _, error, run = self.invoke(["validate-env", "cache", selected],
+            side_effect=lambda *a, **k: subprocess.CompletedProcess(a[0], 0))
+        self.assertEqual(status, 0, error)
+        self.assertEqual(run.call_args.args[0][0], selected)
+
+    def test_public_validation_uses_fixed_executable_even_with_valid_alternate_selection(self):
+        self.environment["ANONYMOUS_IMAGES"] = "true"
+        status, _, error, run = self.invoke(["validate-env", "cache", self.selected_bash()],
+            side_effect=lambda *a, **k: subprocess.CompletedProcess(a[0], 0))
+        self.assertEqual(status, 0, error)
+        self.assertEqual(run.call_args.args[0][0], "/usr/bin/bash")
+
+    def test_public_validation_rejects_nonhosted_boundary_before_execution(self):
+        self.environment.update(ANONYMOUS_IMAGES="true", RUNNER_ENVIRONMENT="self-hosted")
+        status, _, error, run = self.invoke(["validate-env", "cache", self.selected_bash()])
+        self.assertEqual(status, 1)
+        self.assertIn("reason=hosted-linux-required", error)
+        run.assert_not_called()
+
+    def test_missing_legacy_interpreter_selection_is_specific_and_does_not_execute(self):
+        self.environment["ANONYMOUS_IMAGES"] = "false"
+        status, _, error, run = self.invoke(["validate-env", "cache"],
+            side_effect=lambda *a, **k: subprocess.CompletedProcess(a[0], 0))
+        self.assertEqual(status, 1)
+        self.assertIn("reason=environment-validation-interpreter-required", error)
+        run.assert_not_called()
+
+    def test_invalid_legacy_interpreter_selection_is_specific_and_does_not_execute(self):
+        nonexecutable = self.root / "nonexecutable"
+        nonexecutable.write_text("untrusted")
+        self.environment["ANONYMOUS_IMAGES"] = "false"
+        for selected in ("bash", str(self.root / "missing"), str(self.root), str(nonexecutable), "bad\0path"):
+            with self.subTest(selected=selected):
+                status, _, error, run = self.invoke(["validate-env", "cache", selected])
+                self.assertEqual(status, 1)
+                self.assertIn("reason=environment-validation-interpreter-invalid", error)
+                run.assert_not_called()
 
     def test_every_control_operation_uses_the_same_endpoint_and_environment(self):
         for operation, arguments in (("ps", ["ps", "-a"]), ("rm", ["rm", "-f", "fixture"]),

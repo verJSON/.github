@@ -349,6 +349,34 @@ class RegisteredPythonShellTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "source binding|literal assignment"):
                     self.scan(self.module_text() + suffix)
 
+    def controlled_module_text(self):
+        return self.module_text().replace("(family):", "(family, selected_bash):").replace(
+            "'/usr/bin/bash'", "'/usr/bin/bash' if os.environ.get('ANONYMOUS_IMAGES') == 'true' else selected_bash")
+
+    def test_exact_controlled_interpreter_choice_retains_literal_coverage(self):
+        guards = self.scan(self.controlled_module_text())
+        self.assertEqual([guard.verdict for guard in guards], ["canonical"])
+
+    def test_controlled_interpreter_choice_rejects_other_sources_or_reversed_modes(self):
+        text = self.controlled_module_text()
+        for changed in (text.replace("'ANONYMOUS_IMAGES'", "'DB_ENV'"),
+                        text.replace("else selected_bash", "else os.environ['CACHE_ENV']"),
+                        text.replace("'/usr/bin/bash' if", "selected_bash if").replace("else selected_bash", "else '/usr/bin/bash'"),
+                        text.replace("    return", "    ENVIRONMENT_VALIDATION\n    return").replace("'-c', ENVIRONMENT_VALIDATION", "'-c', '[[ $key =~ ^[a-z]+$ ]]'"),
+                        text.replace("    return", "    ENVIRONMENT_VALIDATION\n    return").replace("'-c', ENVIRONMENT_VALIDATION", "'-c', other_script"),
+                        text.replace("'-c', ENVIRONMENT_VALIDATION", "'-s', ENVIRONMENT_VALIDATION"),
+                        text.replace("selected_bash):", "selected_bash=load_script()):")):
+            with self.subTest(changed=changed):
+                with self.assertRaisesRegex(ValueError, "source binding"):
+                    self.scan(changed)
+
+    def test_controlled_interpreter_parameter_rebinding_is_rejected(self):
+        for binding in ("selected_bash = os.environ['DB_ENV']", "del selected_bash", "import other as selected_bash"):
+            with self.subTest(binding=binding):
+                text = self.controlled_module_text().replace("    return", "    " + binding + "\n    return")
+                with self.assertRaisesRegex(ValueError, "source binding"):
+                    self.scan(text)
+
     def test_registered_function_rejects_decorator_substitution(self):
         decorated = self.module_text().replace("def validate_environment", "@replace_validator\ndef validate_environment")
         with self.assertRaisesRegex(ValueError, "source binding"):

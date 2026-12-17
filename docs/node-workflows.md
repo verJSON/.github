@@ -503,6 +503,13 @@ receipt field is introduced. Neither service enabled means no helper staging
 or image acquisition. Both service modes share the immutable canonical
 validator for the existing environment rules below.
 
+For `false`, validation reuses the already executing workflow Bash, passed as
+an explicit executable path. It does not require that legacy runner's Bash to
+live at `/usr/bin/bash`. The opt-in `true` route retains its fixed trusted Bash
+and hosted-Linux boundary. Database/cache environment data never selects the
+validator executable. Existing Bash and GNU-tool prerequisites still apply;
+this does not add a platform-support promise.
+
 Database and cache `*-env` inputs support ordinary `KEY=VALUE` test configuration
 and their documented port placeholders. They reject shell startup hooks, runtime
 code injection and loader variables, executable search path changes, Git

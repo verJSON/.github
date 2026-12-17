@@ -120,7 +120,13 @@ def control_service(arguments: list[str]) -> int:
     return completed.returncode
 
 
-def validate_environment(family: str) -> int:
+def validate_environment(family: str, selected_bash: str) -> int:
+    if os.environ.get("ANONYMOUS_IMAGES") == "true":
+        require_execution_boundary()
+    elif not (isinstance(selected_bash, str) and "\0" not in selected_bash
+              and os.path.isabs(selected_bash) and os.path.isfile(selected_bash)
+              and os.access(selected_bash, os.X_OK)):
+        raise ServiceImageError("environment-validation-interpreter-invalid")
     prefix = "db" if family == "database" else "cache"
     environment = {
         "PATH": DOCKER_ENVIRONMENT["PATH"],
@@ -130,7 +136,10 @@ def validate_environment(family: str) -> int:
     }
     environment.update({key: value for key, value in os.environ.items() if key == "LANG" or key.startswith("LC_")})
     try:
-        return subprocess.run(["/usr/bin/bash", "-c", ENVIRONMENT_VALIDATION], env=environment, check=False, timeout=15).returncode
+        return subprocess.run([
+            "/usr/bin/bash" if os.environ.get("ANONYMOUS_IMAGES") == "true" else selected_bash,
+            "-c", ENVIRONMENT_VALIDATION,
+        ], env=environment, check=False, timeout=15).returncode
     except (OSError, subprocess.TimeoutExpired):
         raise ServiceImageError("environment-validation-unavailable") from None
 
@@ -138,8 +147,12 @@ def validate_environment(family: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     try:
-        if len(arguments) == 2 and arguments[0] == "validate-env" and arguments[1] in {"database", "cache"}:
-            return validate_environment(arguments[1])
+        if arguments and arguments[0] == "validate-env":
+            if len(arguments) not in (2, 3) or arguments[1] not in {"database", "cache"}:
+                raise ServiceImageError("invalid-command")
+            if len(arguments) == 2:
+                raise ServiceImageError("environment-validation-interpreter-required")
+            return validate_environment(arguments[1], arguments[2])
         require_execution_boundary()
         if len(arguments) == 2 and arguments[0] == "acquire":
             print(acquire_image(arguments[1]))
