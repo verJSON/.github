@@ -15,7 +15,7 @@ jobs:
     if: github.repository == 'verJSON/.github' && github.event.pull_request.head.repo.full_name == github.repository
     uses: Verjson/.github/.github/workflows/node-ci.yml@3ef8b67b1a1060a58fbc0c8fafff3931509279bc
     secrets:
-      NODE_AUTH_TOKEN: ${{ github.token }}
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     with:
       node-version: '24'
       scope: ''
@@ -35,7 +35,7 @@ jobs:
     if: github.repository == 'verJSON/.github' && github.event.pull_request.head.repo.full_name == github.repository
     uses: Verjson/.github/.github/workflows/node-ci.yml@3ef8b67b1a1060a58fbc0c8fafff3931509279bc
     secrets:
-      NODE_AUTH_TOKEN: ${{ github.token }}
+      NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     with:
       node-version: '24'
       scope: ''
