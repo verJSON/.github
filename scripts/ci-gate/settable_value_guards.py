@@ -18,9 +18,11 @@ than skipped. That covers a pattern held in an unquoted variable and an
 unterminated `case`.
 """
 
+import ast
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import symtable
 
 import yaml
 
@@ -802,6 +804,67 @@ HEREDOC_GENERATORS = (
 )
 
 
+PYTHON_SHELL_SOURCES = (
+    ("scripts/ci_anonymous_service_images.py", "ENVIRONMENT_VALIDATION", "validate_environment"),
+)
+
+
+def scan_registered_python_shell(source, text, literal, function):
+    """Scan a declared literal only when it remains bound to its Bash sink."""
+    try:
+        document = ast.parse(text, filename=source)
+        symbols = symtable.symtable(text, source, "exec")
+    except SyntaxError as error:
+        raise ValueError(f"{source}:{error.lineno}: malformed registered Python shell source") from error
+    assignments = [node for node in document.body if isinstance(node, ast.Assign)
+                   and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                   and node.targets[0].id == literal]
+    stores = [node for node in ast.walk(document) if isinstance(node, ast.Name)
+              and isinstance(node.ctx, ast.Store) and node.id == literal]
+    if (len(assignments) != 1 or len(stores) != 1
+            or not isinstance(assignments[0].value, ast.Constant)
+            or not isinstance(assignments[0].value.value, str)):
+        raise ValueError(f"{source}: {literal} requires exactly one literal assignment")
+    functions = [node for node in document.body if isinstance(node, ast.FunctionDef)
+                 and node.name == function]
+    calls = [] if len(functions) != 1 else [
+        node for node in ast.walk(functions[0]) if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute) and node.func.attr == "run"
+        and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+    ]
+    expected = ast.parse(f"['/usr/bin/bash', '-c', {literal}]", mode="eval").body
+    if (len(calls) != 1 or not calls[0].args
+            or ast.dump(calls[0].args[0]) != ast.dump(expected)):
+        raise ValueError(f"{source}: {literal} source binding must be {function}'s exact Bash -c input")
+    if functions[0].decorator_list:
+        raise ValueError(f"{source}: {function} source binding cannot be decorated")
+    permitted = {id(assignments[0].targets[0]), id(functions[0])}
+    for node in ast.walk(document):
+        name = None
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            name = node.id
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef,
+                               ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+            name = node.name
+        elif isinstance(node, ast.MatchMapping):
+            name = node.rest
+        elif isinstance(node, ast.arg):
+            name = node.arg
+        elif isinstance(node, ast.alias):
+            if node.name == "*":
+                raise ValueError(f"{source}: wildcard import makes registered source binding unknown")
+            name = node.asname or node.name.split(".", 1)[0]
+        if name in (literal, function) and id(node) not in permitted:
+            raise ValueError(f"{source}: unsupported {name} source binding at line {node.lineno}")
+    scope = next(child for child in symbols.get_children()
+                 if child.get_name() == function and child.get_type() == "function")
+    if not scope.lookup(literal).is_global():
+        raise ValueError(f"{source}: {literal} source binding is shadowed in {function}")
+    assignment = assignments[0]
+    label = f"{source}:{assignment.value.lineno} <{literal}>"
+    yield from guards_in_script(label, assignment.value.value)
+
+
 def scan_repository(root):
     root = Path(root)
     files = sorted((root / ".github/workflows").glob("*.yml"))
@@ -814,3 +877,9 @@ def scan_repository(root):
         yield from guards_in_script(source, shell_outside_heredocs(text))
         if source in HEREDOC_GENERATORS:
             yield from scan_generator_heredocs(f"{source} <heredoc>", text)
+    for source, literal, function in PYTHON_SHELL_SOURCES:
+        try:
+            text = (root / source).read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            raise ValueError(f"{source}: registered Python shell source is unavailable") from error
+        yield from scan_registered_python_shell(source, text, literal, function)

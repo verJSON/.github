@@ -2652,7 +2652,11 @@ class RoleAuthorizationTests(unittest.TestCase):
                 ), self.assertRaisesRegex(artifacts.IntegrityError, "lacks trusted policy selection"):
                     artifacts._authorize_role_from_environment()
 
-            for input_name, tampered_value in (("scope", "@attacker"), ("build-test-timeout-minutes", 75)):
+            for input_name, tampered_value in (
+                ("scope", "@attacker"),
+                ("build-test-timeout-minutes", 75),
+                ("anonymous-service-images", True),
+            ):
                 runtime_input = artifacts._runtime_input_environment_name(input_name)
                 with self.subTest(input_name=input_name), patch.dict(
                     os.environ, {**base, runtime_input: json.dumps(tampered_value)}, clear=True

@@ -369,13 +369,17 @@ def _parse_level(
     return Level(level_id, needs, events, branches, inputs, fail_fast)
 
 
-def _check_input_events(levels: tuple[Level, ...], errors: list[PlanError]) -> None:
+def _check_input_events(
+    levels: tuple[Level, ...], errors: list[PlanError], *, managed_secretless_modes: bool = False
+) -> None:
     """node-ci.yml fails a secretless mode on the wrong event, so reject the pairing here."""
     for index, level in enumerate(levels):
         inputs = dict(level.inputs)
         path = f"$.levels[{index}].inputs"
         pr, trusted = inputs.get("secretless-pr") is True, inputs.get("secretless-trusted-ref") is True
         events = set(DEFAULT_EVENTS if level.events is None else level.events)
+        if inputs.get("anonymous-service-images") is True and not managed_secretless_modes and not (pr or trusted):
+            errors.append(PlanError("anonymous_images_require_secretless", path, "anonymous-service-images requires a secretless event mode"))
         if pr and trusted:
             errors.append(PlanError("input_event_conflict", path, "enable exactly one secretless event mode"))
         elif pr and events != {"pull_request"}:
@@ -610,7 +614,7 @@ def _parse_levels(text: str, known_inputs: dict[str, str], known_secrets: frozen
                 if mode_input in input_names:
                     errors.append(PlanError("managed_secretless_mode", f"$.levels.{level.id}.inputs.{mode_input}", "buildArtifact manages secretless event modes; callers cannot override them"))
     if not errors:
-        _check_input_events(tuple(preceding.values()), errors)
+        _check_input_events(tuple(preceding.values()), errors, managed_secretless_modes=build_artifact is not None)
         _check_coverage(tuple(preceding.values()), push_branches, errors)
         _check_reachable(tuple(preceding.values()), push_branches, errors)
     if errors:

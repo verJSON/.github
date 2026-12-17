@@ -480,6 +480,29 @@ break a cold contract fetch. The unpredictable directory name and the
 generated tooling's pinned digest prevent repository content or persistent
 runner state from selecting executable contract bytes.
 
+Set `anonymous-service-images: true` to acquire generic `db-image` and
+`cache-image` services without the runner's registry credentials or Docker
+context. This explicit opt-in requires secretless GitHub-hosted Linux execution;
+it pulls an anonymously accessible image on the fixed local daemon and starts
+that exact acquired identity with `--pull=never`. Every service operation,
+including health, port lookup and teardown, uses that same daemon. Acquisition
+errors fail closed without an authenticated retry or raw registry diagnostics.
+Private images that require registry credentials must keep the default `false`,
+which retains the existing Docker credentials/context and service semantics.
+This setting does not change the constrained Postgres profile or authorize
+Docker access inside candidate scripts.
+
+For generated callers, put the JSON boolean `"anonymous-service-images": true`
+in the intended `ci-levels.json` level's `inputs`, then regenerate with the
+existing `gen-node-ci-caller.py <contract-sha> --levels ci-levels.json` command.
+Ordinary levels select their normal secretless event mode; `buildArtifact`
+continues to manage those modes. Service-backed participants still use the
+existing non-sharing fallback. The selected mode is covered by the existing
+ArtifactSet input/profile and runtime-authorization identity; no separate
+receipt field is introduced. Neither service enabled means no helper staging
+or image acquisition. Both service modes share the immutable canonical
+validator for the existing environment rules below.
+
 Database and cache `*-env` inputs support ordinary `KEY=VALUE` test configuration
 and their documented port placeholders. They reject shell startup hooks, runtime
 code injection and loader variables, executable search path changes, Git

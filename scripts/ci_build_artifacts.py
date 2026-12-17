@@ -112,6 +112,7 @@ RUNTIME_INPUT_DEFAULTS: dict[str, Any] = {
     "postgres-sandbox-profile": "",
     "playwright-sandbox-profile": "",
     "runner": "",
+    "anonymous-service-images": False,
     "db-image": "",
     "db-port": "5432",
     "db-health-cmd": "pg_isready",
