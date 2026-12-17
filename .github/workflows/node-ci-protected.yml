@@ -2521,6 +2521,7 @@ jobs:
           [[ "$JOB_WORKFLOW_SHA" =~ ^[0123456789abcdef]{40}$ ]]
           [[ "$RUNNER_ENVIRONMENT" == "github-hosted" ]]
           curl --fail --silent --show-error --location "https://raw.githubusercontent.com/Verjson/.github/${JOB_WORKFLOW_SHA}/scripts/ci_postgres_sandbox.py" -o "$RUNNER_TEMP/ci_postgres_sandbox.py"
+          curl --fail --silent --show-error --location "https://raw.githubusercontent.com/Verjson/.github/${JOB_WORKFLOW_SHA}/scripts/ci_public_image_acquisition.py" -o "$RUNNER_TEMP/ci_public_image_acquisition.py"
           curl --fail --silent --show-error --location "https://raw.githubusercontent.com/Verjson/.github/${JOB_WORKFLOW_SHA}/config/ci-sandbox-profiles.json" -o "$RUNNER_TEMP/ci-sandbox-profiles.json"
           python3 -I "$RUNNER_TEMP/ci_postgres_sandbox.py" validate \
             --profile "$POSTGRES_PROFILE" \
@@ -4462,6 +4463,19 @@ jobs:
               ).encode("ascii")
               for phase in ACQUISITION_PHASES
           }
+          ACQUISITION_PLAN_DIAGNOSTICS = {
+              reason: (
+                  "::error::trusted compatibility sandbox filesystem boundary unsafe "
+                  f"phase=package-acquisition-plan reason={reason}\n"
+              ).encode("ascii")
+              for reason in (
+                  "dpkg-status-identity-drift",
+                  "apt-simulation-failed",
+                  "plan-removal",
+                  "plan-install-count",
+                  "plan-invalid-encoding",
+              )
+          }
           UNKNOWN_DIAGNOSTIC = (
               b"::error::trusted compatibility sandbox filesystem boundary unsafe "
               b"phase=unknown\n"
@@ -4890,12 +4904,11 @@ jobs:
               try:
                   plan_lines = plan.decode("utf-8", "strict").splitlines()
               except UnicodeDecodeError:
-                  raise AcquisitionError from None
-              if (
-                  any(line.startswith(("Remv ", "Purg ")) for line in plan_lines)
-                  or sum(line.startswith("Inst ") for line in plan_lines) > 32
-              ):
-                  raise AcquisitionError
+                  raise AcquisitionError("plan-invalid-encoding") from None
+              if any(line.startswith(("Remv ", "Purg ")) for line in plan_lines):
+                  raise AcquisitionError("plan-removal")
+              if sum(line.startswith("Inst ") for line in plan_lines) > 32:
+                  raise AcquisitionError("plan-install-count")
 
 
           def require_success(result):
@@ -5090,17 +5103,20 @@ jobs:
                   executable=False,
                   maximum=64 * 1024 * 1024,
               )[1]:
-                  raise AcquisitionError
+                  raise AcquisitionError("dpkg-status-identity-drift")
               install_args = (
                   "/usr/bin/apt-get", *update_options,
                   "--no-install-recommends", "--no-remove", "--yes",
                   "install", "apparmor", "apparmor-profiles", "bubblewrap",
               )
-              plan = exact_output((
-                  "/usr/bin/apt-get", *update_options,
-                  "--simulate", "--no-install-recommends", "--no-remove",
-                  "install", "apparmor", "apparmor-profiles", "bubblewrap",
-              ), maximum=1024 * 1024)
+              try:
+                  plan = exact_output((
+                      "/usr/bin/apt-get", *update_options,
+                      "--simulate", "--no-install-recommends", "--no-remove",
+                      "install", "apparmor", "apparmor-profiles", "bubblewrap",
+                  ), maximum=1024 * 1024)
+              except (AcquisitionError, OSError, subprocess.TimeoutExpired):
+                  raise AcquisitionError("apt-simulation-failed") from None
               validate_install_plan(plan)
               CURRENT_PHASE = "package-acquisition-install"
               require_success(run(install_args, timeout=600))
@@ -5217,11 +5233,18 @@ jobs:
               try:
                   acquire()
                   committed = True
-              except BaseException:
+              except BaseException as error:
                   failure = ACQUISITION_DIAGNOSTICS.get(
                       CURRENT_PHASE,
                       UNKNOWN_DIAGNOSTIC,
                   )
+                  if (
+                      CURRENT_PHASE == "package-acquisition-plan"
+                      and type(error) is AcquisitionError
+                      and len(error.args) == 1
+                      and type(error.args[0]) is str
+                  ):
+                      failure = ACQUISITION_PLAN_DIAGNOSTICS.get(error.args[0], failure)
               finally:
                   cleanup_failed = False
                   try:
@@ -5279,6 +5302,19 @@ jobs:
               ): status
               for status, phase in enumerate(acquisition_phases, start=83)
           }
+          diagnostics.update({
+              (
+                  b"::error::trusted compatibility sandbox filesystem boundary unsafe "
+                  + f"phase=package-acquisition-plan reason={reason}\n".encode("ascii")
+              ): 85
+              for reason in (
+                  "dpkg-status-identity-drift",
+                  "apt-simulation-failed",
+                  "plan-removal",
+                  "plan-install-count",
+                  "plan-invalid-encoding",
+              )
+          })
           cleanup_diagnostic = (
               b"::error::trusted compatibility sandbox filesystem boundary unsafe "
               b"phase=package-profile-cleanup\n"
@@ -5350,7 +5386,7 @@ jobs:
                   PATH=/usr/sbin:/usr/bin:/sbin:/bin \
                   HOME=/nonexistent \
                   /usr/bin/python3 -I -c "$acquirer_supervisor_source" \
-              '51c8f32854629adee4ecd09beabe18ec300ef68eeab1eb80d379b4d48f54bc5a'
+              '8e10a02783aee0246481a085654f163293b4ae2fd3d6612698a72f05e58a11bd'
             } 2>/dev/null
           )" || acquirer_status=$?
           if [ "$acquirer_status" -ne 0 ] || [ -n "$acquirer_output" ]; then
@@ -5358,6 +5394,11 @@ jobs:
               '83:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-key'|\
               '84:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-apt-update'|\
               '85:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-plan'|\
+              '85:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-plan reason=dpkg-status-identity-drift'|\
+              '85:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-plan reason=apt-simulation-failed'|\
+              '85:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-plan reason=plan-removal'|\
+              '85:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-plan reason=plan-install-count'|\
+              '85:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-plan reason=plan-invalid-encoding'|\
               '86:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-install'|\
               '87:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-status'|\
               '88:::error::trusted compatibility sandbox filesystem boundary unsafe phase=package-acquisition-metadata'|\

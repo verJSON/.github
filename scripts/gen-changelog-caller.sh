@@ -1969,6 +1969,9 @@ ${release_ci_assert_step}
           GIT_TRACE2_ENV_VARS: ''
           GIT_TRACE2_CONFIG_PARAMS: ''
         run: |
+          # Selection and the optional exact-head CI assertion are complete.
+          # Workspace-wide adopter tools must inspect only the release tree.
+          /usr/bin/rm -rf -- .changelog-contract
           if [[ ! "\$CI_PACKAGE_RETENTION_KEEP" =~ ^(all|[123456789][0123456789]{0,2})\$ ]]; then
             echo "::error::CI_PACKAGE_RETENTION_KEEP must be an integer from 1 to 999 or 'all', got '\$CI_PACKAGE_RETENTION_KEEP'."
             exit 1
@@ -2576,6 +2579,9 @@ ${release_ci_assert_step}
           GIT_TRACE2_ENV_VARS: ''
           GIT_TRACE2_CONFIG_PARAMS: ''
         run: |
+          # Selection and the optional exact-head CI assertion are complete.
+          # Workspace-wide adopter tools must inspect only the release tree.
+          /usr/bin/rm -rf -- .changelog-contract
           if [[ ! "\$CI_PACKAGE_RETENTION_KEEP" =~ ^(all|[123456789][0123456789]{0,2})\$ ]]; then
             echo "::error::CI_PACKAGE_RETENTION_KEEP must be an integer from 1 to 999 or 'all', got '\$CI_PACKAGE_RETENTION_KEEP'."
             exit 1
@@ -3026,6 +3032,9 @@ ${release_ci_assert_step}
           GIT_TRACE2_ENV_VARS: ''
           GIT_TRACE2_CONFIG_PARAMS: ''
         run: |
+          # Selection and the optional exact-head CI assertion are complete.
+          # Workspace-wide adopter tools must inspect only the release tree.
+          /usr/bin/rm -rf -- .changelog-contract
           if [[ ! "\$CI_PACKAGE_RETENTION_KEEP" =~ ^(all|[123456789][0123456789]{0,2})\$ ]]; then
             echo "::error::CI_PACKAGE_RETENTION_KEEP must be an integer from 1 to 999 or 'all', got '\$CI_PACKAGE_RETENTION_KEEP'."
             exit 1
@@ -5167,9 +5176,9 @@ APPROVED_RELEASE_STATE_SCRIPT_SHA256 = {
     "release-snapshot": "0860f7c804f4e5111e9461230e9e999ac3b1a0761a54ea57488c9772854ce22c",
 }
 APPROVED_RELEASE_VERIFICATION_SCRIPT_SHA256 = {
-    "release-node": "7bc1f813cefabb6c7a44dc1fb4ca272cbba54ce48b7657d9ed35ed9240509af8",
-    "release-artifact": "c241e6f3adc300fbb4ef5223230058609244b65eb6666d7716a39f56cf2ee069",
-    "release-snapshot": "1b412767dc178c65209a3679691a8a60777b937dd6c5d808077ac1d44bc7bb3d",
+    "release-node": "bb0fed554217d2a95a3987e6f002ef5b0086ab5af857f857bb979ffb2ac723e2",
+    "release-artifact": "548e54136014fb12c7563fab1f0214d188c560d3e05e63abc5534b914c150e7b",
+    "release-snapshot": "0acbae23d6a7b2c8227722e2a4cb868714f2ea3ad5db7d540edab376feb31b22",
 }
 APPROVED_RELEASE_CI_ASSERT_SCRIPT_SHA256 = {
     "release-node": "cb30156194a8100add76a74d40b41436508fd6641d116f3c4cfd7254f37b4370",

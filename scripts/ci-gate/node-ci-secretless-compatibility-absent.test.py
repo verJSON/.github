@@ -166,8 +166,9 @@ class SecretlessAbsentCompatibilityTargetTests(unittest.TestCase):
         (self.fixture / "test-compat.cjs").write_text(
             """const assert = require('node:assert/strict');
 const fs = require('node:fs');
-if (process.env.TEST_SKIP_HOST_PATH_PROBE !== 'true') {
-  assert.equal(fs.existsSync(process.env.HOST_HOME_SENTINEL), false);
+const inputs = require('./test-inputs.json');
+if (inputs.TEST_SKIP_HOST_PATH_PROBE !== 'true') {
+  assert.equal(fs.existsSync(inputs.HOST_HOME_SENTINEL), false);
   assert.equal(fs.existsSync('/run/docker.sock'), false);
   assert.equal(fs.existsSync('/var/run/docker.sock'), false);
 }
@@ -179,11 +180,11 @@ function waitFor(path) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
   }
 }
-if (process.env.TEST_SWAP_LOAD_RESTORE === 'true') {
+if (inputs.TEST_SWAP_LOAD_RESTORE === 'true') {
   fs.writeFileSync('results/swap-ready', 'yes');
   waitFor('results/swap-complete');
 }
-if (process.env.TEST_ASSERT_NO_SEALED_DESCRIPTORS === 'true') {
+if (inputs.TEST_ASSERT_NO_SEALED_DESCRIPTORS === 'true') {
   const leaked = fs.readdirSync('/proc/self/fd').filter((descriptor) => {
     try {
       return fs.readlinkSync('/proc/self/fd/' + descriptor)
@@ -197,24 +198,24 @@ if (process.env.TEST_ASSERT_NO_SEALED_DESCRIPTORS === 'true') {
 }
 const manifest = require(target + '/package.json');
 fs.writeFileSync('results/loaded-version', manifest.version + '\\n');
-if (process.env.TEST_SWAP_LOAD_RESTORE === 'true') {
+if (inputs.TEST_SWAP_LOAD_RESTORE === 'true') {
   fs.writeFileSync('results/load-complete', 'yes');
   waitFor('results/restore-complete');
 }
 assert.equal(manifest.version, process.env.VERJSON_COMPATIBILITY_VERSION);
 assert.deepEqual(fs.readdirSync(target).sort(), ['index.js', 'package.json']);
 fs.appendFileSync('results/observed-versions', manifest.version + '\\n');
-if (process.env.TEST_SIGNAL === 'true') {
+if (inputs.TEST_SIGNAL === 'true') {
   fs.writeFileSync('results/consumer-started', 'yes');
   setInterval(() => {}, 1000);
 }
-if (process.env.TEST_REPLACE_TARGET === 'true') {
+if (inputs.TEST_REPLACE_TARGET === 'true') {
   fs.renameSync(target, target + '-verified');
   fs.mkdirSync(target);
   fs.copyFileSync(target + '-verified/package.json', target + '/package.json');
   fs.copyFileSync(target + '-verified/index.js', target + '/index.js');
 }
-if (process.env.TEST_FAIL === 'true') process.exit(42);
+if (inputs.TEST_FAIL === 'true') process.exit(42);
 """,
             encoding="utf-8",
         )
@@ -242,6 +243,10 @@ if (process.env.TEST_FAIL === 'true') process.exit(42);
             "RUNNER_TEMP": str(self.fixture / "runner-temp"),
         })
         env.update(updates)
+        (self.fixture / "test-inputs.json").write_text(json.dumps({
+            name: value for name, value in env.items()
+            if name.startswith("TEST_") or name == "HOST_HOME_SENTINEL"
+        }), encoding="utf-8")
         return env
 
     @staticmethod
@@ -312,6 +317,46 @@ if (process.env.TEST_FAIL === 'true') process.exit(42);
         self.prepare()
         result = self.run_lane(TEST_ASSERT_NO_SEALED_DESCRIPTORS="true")
         self.assertEqual(0, result.returncode, result.stderr)
+        self.assert_absence_restored()
+
+    def test_service_grants_cannot_replace_owned_compatibility_metadata(self):
+        self.prepare()
+        for name in (
+            "VERJSON_COMPATIBILITY_PACKAGE", "VERJSON_COMPATIBILITY_VERSION",
+            "VERJSON_COMPATIBILITY_RANGE", "VERJSON_COMPATIBILITY_ARTIFACT_SHA256",
+            "VERJSON_SECRETLESS_COMPATIBILITY_PROVENANCE",
+            "VERJSON_TYPE_SURFACE_BASE_SHA", "verjson_compatibility_version",
+        ):
+            with self.subTest(name=name):
+                result = self.run_lane(**{
+                    "COMPATIBILITY_REQUIRES_SERVICES": "true",
+                    "DB_ENV": f"{name}=service-controlled",
+                    name: "service-controlled",
+                })
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("service environment includes a protected variable", result.stderr)
+                self.assertFalse((self.fixture / "results/loaded-version").exists())
+                self.assert_absence_restored()
+
+    def test_npm_startup_excludes_injected_shell_and_node_hooks(self):
+        self.prepare()
+        (self.fixture / "shell-hook").write_text("touch results/shell-hook-ran\n")
+        (self.fixture / "node-hook.cjs").write_text(
+            "require('node:fs').writeFileSync('results/node-hook-ran', 'yes');\n"
+        )
+        needle = "            script_env.update(compatibility_service_env)\n"
+        replacement = needle + (
+            "            script_env['BASH_ENV'] = "
+            "'/dev/shm/verjson-compatibility-workspace/shell-hook'\n"
+            "            script_env['NODE_OPTIONS'] = "
+            "'--require=/dev/shm/verjson-compatibility-workspace/node-hook.cjs'\n"
+        )
+        runner = self.instrument_runner("startup-hooks", needle, replacement)
+        result = self.run_lane(runner=runner)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("1.0.0\n", (self.fixture / "results/loaded-version").read_text())
+        self.assertFalse((self.fixture / "results/shell-hook-ran").exists())
+        self.assertFalse((self.fixture / "results/node-hook-ran").exists())
         self.assert_absence_restored()
 
     def test_nonempty_empty_target_backup_fails_with_fixed_diagnostic(self):

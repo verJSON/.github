@@ -51,11 +51,11 @@
                 "reason": "Live read-only audit 2026-11-17: verjson-authz and verjson-vault are armed but lack a dispatchable ai-review-merge.yml admission caller. Consumer handoffs: verjson-authz#218 (verjson-authz-pm), verjson-vault#3 (default-pm). Org tracker #2200. Remove once the audit reports no finding."
             },
             {
-                "expires": "2026-12-03",
+                "expires": "2027-01-15",
                 "finding": "authorization-arm-rollout-not-ready: main-protection (18098028) matches the reviewed suspended image (#1933)",
                 "fingerprint": "cab9c6818296d73dd73af7af184da7549fbb955c55cc8da40983fc0f53a47336",
                 "issue": 1933,
-                "reason": "main-protection (18098028) is disabled under the owner hold tracked in #1933, which names no review date. The audit recognizes that state as the derived suspended image (the split postimage with only enforcement: disabled; ADR 0254, ARB RUN-D, #1992) and reports it as this one constant finding, so every later check still runs. Expires 30 days after recording (ARB RUN-D D-2); extending it is a new reviewed diff. Remove this entry, and the test binding it to the audit's text, once #1933 restores enforcement: the finding then stops reproducing and the scheduled run reports it stale."
+                "reason": "main-protection (18098028) is disabled under the owner hold tracked in #1933, which names no review date. The audit recognizes that state as the derived suspended image (the split postimage with only enforcement: disabled; ADR 0254, ARB RUN-D, #1992) and reports it as this one constant finding, so every later check still runs. Read-only recheck 2026-12-16: the live ruleset still matches every asserted field of the derived suspended image; its only unpinned live field remains rules[3].parameters.require_extra_approval_for_unattributed_changes, retained as an explicit audit residual. The owner hold is still open; this acknowledgement changes no live rule and does not establish safety of disabled protection. Renew for 30 days under ADR 0254 Decision 4; expiry 2027-01-15 requires another reviewed diff or restoration. Remove this entry, and the test binding it to the audit's text, once #1933 restores enforcement: the finding then stops reproducing and the scheduled run reports it stale."
             }
         ]
     },

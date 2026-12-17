@@ -12,6 +12,110 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0475](0475-acquisition-diagnostics-merge-arb/README.md) | 2026-12-17 | Archive the bounded acquisition diagnostics merge review |
+| [0474](0474-release-workspace-merge-arb/README.md) | 2026-12-17 | Archive the release verification workspace merge review |
+| [0473](0473-test-levels-runner-merge-arb/README.md) | 2026-12-17 | Archive the generated aggregate runner merge review |
+| [0472](0472-pg-public-acquisition-merge-arb/README.md) | 2026-12-16 | Archive the public Postgres acquisition merge review |
+| [0471](0471-ai-999-compatibility-startup-merge-arb/README.md) | 2026-12-16 | Archive the AI compatibility startup merge review |
+| [0470](0470-ai-999-upstream-merge-arb/README.md) | 2026-12-16 | Archive the AI CI prerequisite merge review (.github#2455 and #2456) |
+| [0469](0469-ai-1001-docx-merge-arb/README.md) | 2026-12-16 | Archive the AI DOCX fidelity merge review (verjson-ai#1001) |
+| [0467](0467-toquorum-infra-45-nonprod-web-ingress-on-arb/README.md) | 2026-12-16 | Archive the toquorum-infra nonprod web ingress on board (toquorum-infra#45) |
+| [0466](0466-toquorum-infra-42-deployer-acts-as-vm-apply-only-arb/README.md) | 2026-12-16 | Archive the toquorum-infra deployer actAs grant and apply-only operator run board (toquorum-infra#42) |
+| [0465](0465-ai-1002-unicode-merge-arb/README.md) | 2026-12-16 | Archive the AI PDF Unicode merge review (verjson-ai#1002) |
+| [0464](0464-toquorum-1041-nonprod-first-deploy-fixes-arb/README.md) | 2026-12-16 | Archive the toquorum#1041 nonprod first-deploy fixes board (toquorum#1041) |
+| [0463](0463-toquorum-infra-40-nonprod-gate-replication-arb/README.md) | 2026-12-16 | Archive the toquorum-infra nonprod preview gate replication fix board (toquorum-infra#40) |
+| [0462](0462-toquorum-infra-38-nonprod-npm-config-arb/README.md) | 2026-12-16 | Archive the toquorum-infra nonprod operator script npm config fix board (toquorum-infra#38) |
+| [0461](0461-toquorum-1040-consent-browser-check-arb/README.md) | 2026-12-16 | Archive the toquorum consent browser check board (toquorum#1040) |
+| [0460](0460-toquorum-1035-clarity-privacy-notice-arb/README.md) | 2026-12-16 | Archive the toquorum Clarity privacy notice board (toquorum#1035) |
+| [0459](0459-toquorum-1038-clarity-page-allowlist-post-rebase-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist post-rebase delta board (toquorum#1038) |
+| [0458](0458-toquorum-1038-clarity-page-allowlist-arb/README.md) | 2026-12-15 | Archive the toquorum Clarity page allowlist on @verjson/consent 0.3.0 board (toquorum#1038) |
+| [0457](0457-toquorum-1036-nonprod-seed-and-smoke-identities-arb/README.md) | 2026-12-15 | Archive the toquorum#1036 nonprod seed and smoke identities board (toquorum#1036) |
+| [0456](0456-consent-20-host-integration-arb/README.md) | 2026-12-15 | Archive the verjson-consent host integration (stop, reasons, unconfigured, recorded URLs) board (verjson-consent#20) |
+| [0455](0455-toquorum-1034-consent-clarity-arb/README.md) | 2026-12-15 | Archive the toquorum consent and Microsoft Clarity board (toquorum#1034) |
+| [0454](0454-toquorum-1015-post-rebase-delta-arb/README.md) | 2026-12-14 | Archive the toquorum#1015 post-rebase delta onto v0.11.0 board (toquorum#1015) |
+| [0453](0453-toquorum-1028-ignore-release-contract-checkouts-arb/README.md) | 2026-12-14 | Archive the toquorum release contract-checkout ignores board (toquorum#1028) |
+| [0452](0452-toquorum-1026-pin-production-minio-arb/README.md) | 2026-12-14 | Archive the toquorum production MinIO pin board (toquorum#1026) |
+| [0451](0451-toquorum-1020-backup-create-only-upload-arb/README.md) | 2026-12-14 | Archive the toquorum create-only backup upload and log privacy board (toquorum#1020) |
+| [0450](0450-toquorum-1021-minio-digest-from-registry-arb/README.md) | 2026-12-14 | Archive the toquorum MinIO digest from the registry board (toquorum#1021) |
+| [0449](0449-vpn-30-accounts-https-mesh-arb/README.md) | 2026-12-14 | Archive the accounts-app mesh access rules board (verjson-vpn-policy#30) |
+| [0448](0448-toquorum-infra-33-post-rebase-delta-arb/README.md) | 2026-12-14 | Archive the toquorum-infra#33 post-rebase delta board (toquorum-infra#33) |
+| [0447](0447-cli-479-accounts-mesh-ingress-arb/README.md) | 2026-12-14 | Archive the accounts-host mesh ingress board (verjson-cli#479) |
+| [0446](0446-toquorum-infra-35-nonprod-operator-script-arb/README.md) | 2026-12-14 | Archive the toquorum-infra nonprod operator script board (toquorum-infra#35) |
+| [0445](0445-toquorum-1018-backup-values-from-containers-arb/README.md) | 2026-12-14 | Archive the toquorum backup values from the running containers board (toquorum#1018) |
+| [0444](0444-toquorum-1016-backup-repair-minio-source-build-arb/README.md) | 2026-12-14 | Archive the toquorum backup repair and MinIO source build board (toquorum#1016) |
+| [0443](0443-toquorum-1015-infra-33-nonprod-app-prerequisites-arb/README.md) | 2026-12-14 | Archive the toquorum nonprod app prerequisites board (toquorum#1015, toquorum-infra#33) |
+| [0442](0442-toquorum-1014-preflight-in-deploy-workflow-arb/README.md) | 2026-12-14 | Archive the toquorum deploy preflight inside deploy-dev board (toquorum#1014) |
+| [0441](0441-consent-14-dependencies-current-arb/README.md) | 2026-12-14 | Archive the verjson-consent dependencies-current and browser fixes board (verjson-consent#14) |
+| [0440](0440-toquorum-1013-guarded-production-release-arb/README.md) | 2026-12-14 | Archive the toquorum guarded production release board (toquorum#1013) |
+| [0439](0439-toquorum-infra-30-nonprod-stack-file-arb/README.md) | 2026-12-14 | Archive the toquorum-infra nonprod stack file board (toquorum-infra#30) |
+| [0438](0438-toquorum-1004-verjson-editor-integration-arb/README.md) | 2026-12-14 | Archive the toquorum verJSON editor integration board (toquorum#1004) |
+| [0437](0437-editor-563-elkjs-epl-2-0-election-arb/README.md) | 2026-12-14 | Archive the verjson-editor elkjs EPL-2.0 licence election board (verjson-editor#563) |
+| [0436](0436-toquorum-1008-production-advisories-arb/README.md) | 2026-12-14 | Archive the toquorum production dependency advisories board (toquorum#1008) |
+| [0435](0435-cli-476-access-78-types-node-26-arb/README.md) | 2026-12-14 | Archive the verjson-cli and verjson-access on the Node 26 LTS types board (verjson-cli#476, verjson-access#78) |
+| [0434](0434-toquorum-infra-28-nonprod-target-arb/README.md) | 2026-12-14 | Archive the toquorum nonprod target and repository-id federation board (toquorum-infra#28) |
+| [0433](0433-toquorum-1007-infra-26-node-26-lts-latest-verjson-arb/README.md) | 2026-12-14 | Archive the toquorum and toquorum-infra on Node 26 LTS with the latest @verjson releases board (toquorum#1007, toquorum-infra#26) |
+| [0432](0432-editor-558-node-26-lts-baseline-arb/README.md) | 2026-12-14 | Archive the verjson-editor Node 26 LTS baseline board (verjson-editor#558) |
+| [0431](0431-editor-553-renovate-batch-arb/README.md) | 2026-12-14 | Archive the verjson-editor Renovate batch board (verjson-editor#553) |
+| [0430](0430-editor-548-capacity-test-budgets-arb/README.md) | 2026-12-14 | Archive the verjson-editor export capacity test budgets board (verjson-editor#548) |
+| [0429](0429-editor-544-release-pins-arb/README.md) | 2026-12-13 | Archive the verjson-editor release range pins board (verjson-editor#544) |
+| [0428](0428-editor-534-537-playwright-selection-toolbar-arb/README.md) | 2026-12-13 | Archive the verjson-editor Playwright server isolation and selection formatting toolbar board (verjson-editor#534, #537) |
+| [0427](0427-editor-536-ci-restore-arb/README.md) | 2026-12-13 | Archive the verjson-editor CI restore and keystroke gate placement board (verjson-editor#536) |
+| [0426](0426-toquorum-1000-restore-retained-verjson-deps-arb/README.md) | 2026-12-13 | Archive the toquorum retained @verjson dependencies on Node 26.13.1 board (toquorum#1000) |
+| [0425](0425-cli-471-accounts-host-cli-runner-arb/README.md) | 2026-12-13 | Archive the accounts-host lifecycle CLI runner board (verjson-cli#471) |
+| [0424](0424-docs-97-accounts-bootstrap-guide-arb/README.md) | 2026-12-13 | Archive the Accounts app owner-bootstrap guide board (verjson-docs#97) |
+| [0423](0423-cli-467-docs-95-github-app-client-id-arb/README.md) | 2026-12-13 | Archive the GitHub Apps named by Client ID in the admin credential kit board (verjson-cli#467, verjson-docs#95) |
+| [0422](0422-cli-465-infisical-cli-pin-arb/README.md) | 2026-12-13 | Archive the verjson-cli #465 Infisical CLI pin board (verjson-cli#465) |
+| [0421](0421-docs-93-adr-0035-amendment-arb/README.md) | 2026-12-12 | Archive the ADR 0035 amendment board (verjson-docs#93) |
+| [0420](0420-admin-toolkit-docs-91-cli-462-arb/README.md) | 2026-12-12 | Archive the on-demand admin credentials board (verjson-docs#91, verjson-cli#462) |
+| [0419](0419-docs-90-mesh-paths-corrections-arb/README.md) | 2026-12-12 | Archive the verjson-docs #90 mesh paths corrections board (verjson-docs#90) |
+| [0418](0418-vpn-policy-26-export-null-group-peers-arb/README.md) | 2026-12-12 | Archive the verjson-vpn-policy #26 null group peers board (verjson-vpn-policy#26) |
+| [0417](0417-docs-88-always-on-netbird-arb/README.md) | 2026-12-12 | Archive the verjson-docs #88 always-on NetBird board (verjson-docs#88) |
+| [0416](0416-vpn-policy-25-dev-1-operators-arb/README.md) | 2026-12-12 | Archive the verjson-vpn-policy #25 dev-1-operators SSH board (verjson-vpn-policy#25) |
+| [0415](0415-access-71-metric-export-arb/README.md) | 2026-12-11 | Archive the verjson-access metric export wiring board (verjson-access#71) |
+| [0414](0414-obs-317-lean-adapters-arb/README.md) | 2026-12-11 | Archive the lean observability adapters board (verjson-observability#317) |
+| [0413](0413-obs-314-access-adapter-arb/README.md) | 2026-12-11 | Archive the verjson-access telemetry adapter board (verjson-observability#314) |
+| [0412](0412-access-69-onboarding-welcome-arb/README.md) | 2026-12-11 | Archive the onboarding welcome message board (verjson-access#69) |
+| [0411](0411-access-67-telemetry-events-arb/README.md) | 2026-12-11 | Archive the operational telemetry events board (verjson-access#67) |
+| [0410](0410-email-87-plain-text-templates-arb/README.md) | 2026-12-11 | Archive the plain-text template renderer board (verjson-email#87) |
+| [0409](0409-access-65-workspace-group-addresses-arb/README.md) | 2026-12-11 | Archive the Workspace group-address connector board (verjson-access#65) |
+| [0408](0408-access-63-server-sponsor-naming-arb/README.md) | 2026-12-11 | Archive the server humans-only admission and sponsor naming board (verjson-access#63) |
+| [0407](0407-access-61-policy-format-2-arb/README.md) | 2026-12-11 | Archive the policy format 2 board (verjson-access#61) |
+| [0406](0406-sponsored-identities-arb/README.md) | 2026-12-11 | Archive the human-sponsored identities board (verjson-identity-contracts#166, verjson-docs#84) |
+| [0405](0405-solo-operator-mode-arb/README.md) | 2026-12-11 | Archive the solo-operator mode board (verjson-docs#83, verjson-access#59) |
+| [0404](0404-vpn-policy-21-netcup-access-arb/README.md) | 2026-12-11 | Archive the ARB chair record for verjson-vpn-policy PR #21, netcup access for the purebrain group (run arb-vpn21-r3) |
+| [0403](0403-cli-460-openbao-removal-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #460, OpenBao removal script (run arb-cli-460-adr0055-72720e2-r2) |
+| [0402](0402-cli-451-openbao-status-delta-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #451, local OpenBao seal status (run arb-cli-451-delta-d08b8cf) |
+| [0401](0401-vpn-policy-11-apply-command-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-vpn-policy PR #11, the operator-run apply command ADR 0003 (run arb-vpn11-r2) |
+| [0400](0400-verjson-agents-644-python-version-gate-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #644, the Python version gate before the manifest parsers (run arb-va644-r2) |
+| [0399](0399-verjson-agents-642-contract-pin-a087edc-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #642, the contract pin regeneration at a087edc (run arb-va642-r1) |
+| [0398](0398-cli-456-access-host-adr0054-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-cli PR #456, the dedicated access host bundle (run arb-cli-adr0054-delta2) |
+| [0397](0397-verjson-agents-640-infisical-secret-print-arb/README.md) | 2026-12-09 | Archive the ARB chair record for verjson-agents PR #640, the Infisical secret-print denies (run arb-va640-r5) |
+| [0396](0396-verjson-agents-639-capability-unaware-arb/README.md) | 2026-12-08 | Archive the ARB chair record for verjson-agents PR #639, the session-retro capability-unaware lesson class (run arb-va639-r1) |
+| [0395](0395-vpn-policy-10-apply-step-arb/README.md) | 2026-12-07 | Archive the ARB chair record for verjson-vpn-policy PR #10, the reviewed apply step ADR 0003 (run arb-vpn10-r2) |
+| [0394](0394-vpn-policy-9-retired-policies-arb/README.md) | 2026-12-07 | Archive the ARB chair record for verjson-vpn-policy PR #9, retired policies and the OmniRoute rule (run arb-vpn9-r2) |
+| [0393](0393-vpn-policy-0001-amendment-arb/README.md) | 2026-12-07 | Archive the ARB chair record for the verjson-vpn-policy ADR 0001 amendment (run arb-vpn8-r2) |
+| [0392](0392-github-2372-evidence-arb-r3/README.md) | 2026-12-07 | Archive the ARB chair record for .github #2372 (run arb-2372-r3) |
+| [0391](0391-github-2372-evidence-arb/README.md) | 2026-12-07 | Archive the ARB chair record for .github #2372 (run arb-2372-r2) |
+| [0390](0390-github-2371-evidence-arb/README.md) | 2026-12-07 | Archive the ARB chair record for .github #2371 (run arb-2371-r2) |
+| [0389](0389-vpn-policy-0001-arb/README.md) | 2026-12-07 | Archive the ARB chair record for verjson-vpn-policy ADR 0001 (run arb-vpn3-r4) |
+| [0388](0388-github-0386-event-policy-delta-arb/README.md) | 2026-12-07 | Archive the delta ARB chair record for .github ADR 0386 (run arb-0386-r2) |
+| [0387](0387-github-0386-event-policy-arb/README.md) | 2026-12-07 | Archive the ARB chair record for .github ADR 0386 (run arb-0386-r1) |
+| [0386](0386-adopt-explicit-public-event-policy/README.md) | 2026-12-06 | Adopt the explicit public event policy |
+| [0385](0385-verjson-docs-0025-loop-arb/README.md) | 2026-12-06 | Archive ARB chair record for verjson-docs ADR 0025 (run arb-0025-r19) |
+| [0380](0380-explicit-public-event-policy-candidate/README.md) | 2026-12-04 | Explicit public event policy candidate |
+| [0379](0379-github-public-trusted-event-policy-delta/README.md) | 2026-12-04 | Repository-local policy consolidation delta |
+| [0378](0378-access-37-source-consensus/README.md) | 2026-12-03 | Archive the corrected PR37 source-review result |
+| [0377](0377-github-public-trusted-event-policy/README.md) | 2026-12-03 | Repository-local trusted Actions event policy |
+| [0376](0376-workforce-access-scoped-architecture-review/README.md) | 2026-12-02 | Archive the scoped workforce access architecture review |
+| [0375](0375-dispatch-discovery-source-arb/README.md) | 2026-12-02 | Archive the dispatch-discovery source board |
+| [0370](0370-unrwly-470-host-secrets-arb/README.md) | 2026-12-02 | Archive the UNRWLY host-secrets source board |
+| [0369](0369-dotgithub-2345-corrected-source-arb/README.md) | 2026-12-02 | Archive the corrected merge-admission source board |
+| [0368](0368-cli-447-integration-equivalence-arb/README.md) | 2026-12-02 | Archive the CLI snapshot integration-equivalence board |
+| [0367](0367-cli-447-snapshot-source-arb/README.md) | 2026-12-02 | Archive the CLI snapshot source-fix board |
+| [0366](0366-cloud-629-dependency-arb/README.md) | 2026-12-02 | Archive the Cloud dependency and managed Pulumi board |
+| [0365](0365-cli-449-proxy-client-kit-arb/README.md) | 2026-12-02 | Archive the shared proxy client kit board |
+| [0364](0364-cli-450-nexus-boundary-arb/README.md) | 2026-12-02 | Archive the Nexus bootstrap boundary board |
+| [0363](0363-cloud-632-node-types-qualification-arb/README.md) | 2026-12-02 | Archive the Cloud Node declaration board |
 | [0362](0362-ci-375-node-types-qualification-arb/README.md) | 2026-12-02 | Archive the GitLab mirror Node declaration board |
 | [0361](0361-cloud-628-admission-consumer-arb/README.md) | 2026-12-02 | Archive the CLI-cloud native admission consumer board |
 | [0360](0360-ci-367-citable-export-companion/README.md) | 2026-12-02 | Archive the lockfile board's citable companion export |

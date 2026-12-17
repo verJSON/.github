@@ -23,3 +23,7 @@ Declare the unchanged raw-rule validator before branch-path encoding so the
 existing static URI guard can see the encoding proof at the rules lookup.
 
 Part of [#2325](https://github.com/verJSON/.github/issues/2325).
+
+Integrate current main while retaining both the failed-read correction and the later public-image observation-reporter amendment in ADR 0260. This source integration preserves the existing bounded review budget; it grants no new round or exact-head approval.
+
+Integration qualification remains incomplete: focused gate correctness checks pass locally, but the receipt suite exceeds its canonical CI command deadline. Preserve the existing deadline and assertions while separating isolated test workloads before promotion.

@@ -458,6 +458,80 @@ def verify_reserved_selection_path(label, workflow, *, sha, root):
         assert (outside / "keep").read_text() == "runner state\n", label
 
 
+def verify_clean_verification_workspace(label, arguments, *, sha, root):
+    """Run each emitted suite against a hook and the default npm path.
+
+    The fixture rejects contract-owned JS/TS anywhere in the workspace, as a
+    workspace-wide lint or typecheck does. Required-CI variants must retain the
+    contract until their assertion, while resumed checkouts may remove it early.
+    """
+    for required_ci in (False, True):
+        workflow = generate(arguments + (["--require-ci-context", "shell-tests"] if required_ci else []), sha)
+        steps = workflow["jobs"]["verify"]["steps"]
+        assertion = next((i for i, step in enumerate(steps)
+                          if step.get("name") == "Assert required CI on the release head"), None)
+        suite_index = next(i for i, step in enumerate(steps)
+                           if step.get("name") == "Run the release verification suite")
+        # Include every step after the last contract consumer, so a missing,
+        # misplaced, or ineffective cleanup reaches the real suite as a failure.
+        start = assertion + 1 if assertion is not None else next(
+            i for i, step in enumerate(steps)
+            if step.get("name") == "Stamp the dispatched package versions"
+        ) + 1
+        for hook in (False, True):
+            for resumed in (False, True):
+                case = root / f"ci-{required_ci}-hook-{hook}-resumed-{resumed}"
+                workspace = case / "workspace"
+                workspace.mkdir(parents=True)
+                runner_temp = case / "runner-temp"
+                runner_temp.mkdir()
+                if not resumed:
+                    contract = workspace / SELECTION_PATH
+                    contract.mkdir()
+                    (contract / "foreign-contract.js").write_text("module.exports = {};\n")
+                    (contract / "foreign-contract.ts").write_text("export const fixture = 1;\n")
+                (workspace / "package.json").write_text('{"name":"adopter-fixture","version":"1.0.0"}\n')
+                recorder = (
+                    "#!/bin/bash\nset -euo pipefail\n"
+                    "if /usr/bin/find . -name 'foreign-contract.*' -print -quit | /usr/bin/grep -q .; then\n"
+                    "  echo 'contract sources reached adopter verification' >&2; exit 23\nfi\n"
+                    "test ! -e .verjson-npm-acquisition-contract\n"
+                    "printf '%s\\n' \"$*\" >> verification-receipt\n"
+                )
+                binary = case / "bin"
+                binary.mkdir()
+                npm = binary / "npm"
+                npm.write_text(recorder)
+                npm.chmod(0o755)
+                if hook:
+                    scripts = workspace / "scripts"
+                    scripts.mkdir()
+                    verify = scripts / "release-verify.sh"
+                    verify.write_text(recorder)
+                    verify.chmod(0o755)
+                environment = os.environ | {
+                    "RUNNER_TEMP": str(runner_temp), "GITHUB_WORKSPACE": str(workspace),
+                    "RELEASE_VERIFICATION_PATH": str(binary) + os.pathsep + os.environ["PATH"],
+                    "CI_PACKAGE_RETENTION_KEEP": "3", "PACKAGE_VERSION": "1.0.1",
+                }
+                for step in steps[start:suite_index + 1]:
+                    assert step.get("if") == SELECTED, (label, step.get("name"))
+                    script = case / "step.sh"
+                    script.write_text(step["run"])
+                    result = subprocess.run(
+                        ["/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+                        cwd=workspace, env=environment, text=True, capture_output=True,
+                    )
+                    assert result.returncode == 0, (
+                        f"{label}, required_ci={required_ci}, hook={hook}, resumed={resumed}: "
+                        f"{step.get('name')}: {result.stdout}{result.stderr}"
+                    )
+                receipt = (workspace / "verification-receipt").read_text().splitlines()
+                assert receipt == ([""] if hook else [
+                    "run build --if-present", "run typecheck --if-present", "run lint --if-present", "test",
+                ]), (label, receipt)
+
+
 def private_lock_validation_step(workflow):
     steps = workflow["jobs"]["acquire-private-dependencies"]["steps"]
     return next(step for step in steps if step.get("name") == "Validate the approved private dependency lock")
@@ -807,6 +881,7 @@ PART_VARIABLE = "RELEASE_CALLER_ISOLATION_PART"
 ACQUISITION_LABEL = "release-artifact acquire-private-dependencies"
 CONTRACT_CHECKS = (
     *(f"reserved paths {label} verify" for label in VERIFY_MODES),
+    *(f"clean workspace {label} verify" for label in VERIFY_MODES),
     "private lock validation",
     "script allowlist",
     "allowlist sweep",
@@ -896,6 +971,15 @@ def main():
             )
             for label, workflow in workflows.items()
         } | {
+            **{
+                f"clean workspace {label} verify": (
+                    lambda label=label, arguments=arguments: verify_clean_verification_workspace(
+                        label, arguments, sha=sha,
+                        root=Path(temp) / ("clean-" + label.replace(" ", "_").replace("/", "_")),
+                    )
+                )
+                for label, arguments in VERIFY_MODES.items()
+            },
             "private lock validation": lambda: verify_private_lock_validation(
                 workflows["release-artifact"], Path(temp) / "lock",
             ),

@@ -73,6 +73,13 @@ ACQUISITION_PHASES = (
 ACQUISITION_STATUS = {
     phase: 83 + index for index, phase in enumerate(ACQUISITION_PHASES)
 }
+ACQUISITION_PLAN_REASONS = (
+    "dpkg-status-identity-drift",
+    "apt-simulation-failed",
+    "plan-removal",
+    "plan-install-count",
+    "plan-invalid-encoding",
+)
 ISOLATION_REFERENCE = None
 
 
@@ -1016,7 +1023,19 @@ def validate_acquirer_contract(source):
         if status == expected_status
     }:
         raise ContractError("acquisition child diagnostic mapping drifted")
-    if supervisor_namespace.get("diagnostics") != expected_diagnostics:
+    expected_plan_diagnostics = {
+        reason: (
+            "::error::trusted compatibility sandbox filesystem boundary unsafe "
+            f"phase=package-acquisition-plan reason={reason}\n"
+        ).encode("ascii")
+        for reason in ACQUISITION_PLAN_REASONS
+    }
+    if acquirer_namespace.get("ACQUISITION_PLAN_DIAGNOSTICS") != expected_plan_diagnostics:
+        raise ContractError("acquisition plan reason allowlist drifted")
+    if supervisor_namespace.get("diagnostics") != {
+        **expected_diagnostics,
+        **{diagnostic: 85 for diagnostic in expected_plan_diagnostics.values()},
+    }:
         raise ContractError("acquisition supervisor status mapping drifted")
 
     digest = hashlib.sha256(acquirer.encode("utf-8")).hexdigest()
@@ -1045,6 +1064,12 @@ def validate_acquirer_contract(source):
             f"phase={phase}'"
         )
         require(source, pair, f"acquisition outer status mapping missing: {phase}")
+    for reason in ACQUISITION_PLAN_REASONS:
+        pair = (
+            "'85:::error::trusted compatibility sandbox filesystem boundary unsafe "
+            f"phase=package-acquisition-plan reason={reason}'"
+        )
+        require(source, pair, f"acquisition outer plan reason mapping missing: {reason}")
     require(
         acquirer,
         "staged_identity[:2] == archive_identity[:2]",

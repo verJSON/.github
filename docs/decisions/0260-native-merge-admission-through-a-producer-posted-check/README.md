@@ -1028,3 +1028,7 @@ withdrawn receipt, empty rule list, and required-workflow refusal fixtures retai
 their existing exit codes.
 [Issue #2325](https://github.com/verJSON/.github/issues/2325) also tracks binding
 the sweep record to the exact responses read by the assertion.
+
+## Correction 2026-12-16 — include the public-image observation reporter
+
+The branch-scoped public-image observation workflow in [PR #2464](https://github.com/verJSON/.github/pull/2464) reports a check on its pull-request head. Its completion therefore belongs in this repository's producer trigger list under action 5, even though its job has empty permissions and performs no checkout. Register its exact workflow name; the existing derived coverage test rejects the omitted registration. Evaluation, approval, sweep and fail-closed semantics are unchanged.

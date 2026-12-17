@@ -89,7 +89,10 @@ RENDERED_WORKFLOWS = {
         (CONTRACT_REF,),
         (CONTRACT_REF, "--levels", "scripts/ci-gate/fixtures/ci-levels/gitflow.json"),
     ),
-    "scripts/gen-authn-type-surface-required-workflow.py": ((CONTRACT_REF,),),
+    "scripts/gen-authn-type-surface-required-workflow.py": (
+        (CONTRACT_REF,),
+        (CONTRACT_REF, "--consumer", "ai"),
+    ),
     "scripts/gen-container-candidate.sh": (("workflow", CONTRACT_REF),),
     "scripts/gen-container-release.sh": (("workflow", CONTRACT_REF),),
     "scripts/gen-container-deployment.sh": tuple(

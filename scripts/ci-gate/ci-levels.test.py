@@ -121,6 +121,22 @@ class GoldenTests(unittest.TestCase):
         self.assertEqual(yaml.safe_load(rendered)["jobs"][ci_levels.AGGREGATE_ID]["permissions"], {})
         self.assertNotIn("continue-on-error", rendered)
 
+    def test_generated_aggregate_is_admitted_by_public_and_private_runner_policy(self):
+        specification = importlib.util.spec_from_file_location(
+            "aggregate_runner_policy", ROOT / "scripts/ci-gate/hosted-selector-policy.py"
+        )
+        policy = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(policy)
+        rendered = ci_levels.render_caller(parse(levels({"id": "ci"})), SHA, "")
+        aggregate = yaml.safe_load(rendered)["jobs"][ci_levels.AGGREGATE_ID]
+        for visibility in ("public", "private"):
+            with self.subTest(visibility=visibility):
+                report = policy.Report()
+                policy.check_job(report, ".github/workflows/ci.yml", ci_levels.AGGREGATE_ID,
+                                 aggregate, 1, visibility, consumer_policy=True)
+                self.assertEqual([], report.anomalies)
+                self.assertEqual([], report.violations)
+
 
 class BuildArtifactSchemaTests(unittest.TestCase):
     def artifact_document(self, **overrides):

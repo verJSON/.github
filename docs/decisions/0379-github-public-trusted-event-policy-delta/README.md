@@ -1,0 +1,23 @@
+# 0379 — Repository-local policy consolidation delta
+
+- **Date:** 2026-12-04
+
+Status: ACCEPTED CONDITIONAL ARCHITECTURE RESULT. Final native round2 reports APPROVED, board_consensus=true and run_state_verified=true, independently revalidated by root. This establishes the bounded architecture decision; all delivery conditions remain pending and neither ballots nor source preparation establish hosted evidence or settings readiness.
+
+**Supersedes in part ADR 0377**, [Repository-local trusted Actions event policy](../0377-github-public-trusted-event-policy/README.md), only as specified below. Part of [#2359](https://github.com/verJSON/.github/issues/2359).
+
+The supersession is limited to ADR0377 README lines 89 and 91: (1) initial-NEXT byte preservation, only to ratify the independently reviewed `a5cc1355c6f5b39fe81eddefd74c383e3e67ea69` `impact: patch` correction and later genuine body evidence; (2) the second-new-fragment receipt method; and (3) the five-path inventory. Original ADR0377 README/arb-record bytes remain unchanged. Every other clause and every substantive obligation of all twenty original conditions remain in force; original condition bytes, six original dissent records, and linked round1 dissent/concerns remain immutable evidence. Historical incompatible procedural wording is prospectively interpreted by the explicit condition map in this board record, not asserted to operate alongside its supersession.
+
+After verified current-digest full-slate consensus and scoped ratification, finalize the complete initial SIX-PATH source before FIRST PUSH: both original0377 README/record files unchanged, both finalized0379 README/record files bound to the real linked result, the regenerated decision index, and the single issue2359 NEXT fragment. Publish the final source artifact hashes before the source commit. Run base-aware changelog, index, exact shape/modes/tree, preserved-original, packet, classifier and canonical parser/publication checks; independently review and adjudicate that exact six-path commit before first push, repeating after edits. Never publish this private draft marker as consensus. No governing delta source or index work is deferred until after readiness or settings.
+
+Keep draft-first delivery and every live current-head approval/readiness guard. An unavailable mandatory Gate W or approval is a STOP before settings. Both exact policy payloads and all backup, readback, permission-preservation, rollback, source and platform protections remain unchanged. Source-only review requires no GitHub event, but its separate observed event-denial and failed delivery report remain explicit blocking delivery evidence.
+
+Only after lawful application append true nonsecret observed facts to the body of this same PR-owned unreleased `NEXT/2026-12-02-issue-2359-trusted-event-policy-archive.md`. Preserve filename, original date, title, integer issue2359 and `impact: patch`; place the actual observation UTC timestamp only in the new body. Preserve prior source artifacts and existing history. Never create a second same-issue fragment, change a released fragment, fabricate a receipt/event, or edit accepted ADRs. Revalidate and independently review the exact body-receipt commit before push, then require fresh published-head receipts, hosted checks and all platform approvals. The final diff remains the same six regular 100644 paths.
+
+The final authorized linked round2 completed unanimously, consuming cumulative policy round5 of5. No further review calls or budget reset are authorized. All earlier ballots remain bound to their original head/slate; adopted dissent dispositions are not replacement ACCEPT votes.
+
+## Chair record binding
+
+The complete immutable [chair record](arb-record.md) has whole-file SHA-256 `8c01de1077842b87a53a3dcf40a46c29f9496a64bcf03012d992043721b4b256`. Its actual native slate digest is `94546d41eae403c85003b217c46164fca26202ff751916e5cfd8a035ff6a4340`. These are different bindings: the whole-file hash identifies this exact publication artifact; the native digest identifies the balloted charter/slate. The companion records actual final ballots, served-model metadata and both validation hashes.
+
+Condition lineage remains explicit: twenty original pending conditions, fourteen inherited linked-round1 concerns, and twenty-two final-round pending conditions. Six original dissent records and three adopted linked-round1 dissent records remain preserved; adopted dispositions do not relabel historical REVISE ballots. No condition is marked verified by consensus. Root must publicly publish the final source-artifact hashes before their source commit and then satisfy fresh source, independent-review, readiness and platform gates.

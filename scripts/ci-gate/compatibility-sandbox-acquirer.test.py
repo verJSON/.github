@@ -152,7 +152,7 @@ class AcquirerBehavior(unittest.TestCase):
         finally:
             self.acquirer["subprocess"] = original
 
-    def acquire_fixture(self, failure=None, *, invoke_main=False):
+    def acquire_fixture(self, failure=None, *, invoke_main=False, diagnostics=None):
         calls = []
         archive_bytes = b"a" * 4096
         archive_digest = hashlib.sha256(archive_bytes).hexdigest()
@@ -194,6 +194,18 @@ class AcquirerBehavior(unittest.TestCase):
             if args == ("/usr/bin/dpkg", "--print-architecture"):
                 return b"amd64\n"
             if "--simulate" in args:
+                if failure == "simulation":
+                    raise self.error("BARE_PLAN_SECRET")
+                if failure == "simulation-spawn":
+                    raise OSError("BARE_PLAN_SECRET")
+                if failure == "simulation-timeout":
+                    raise subprocess.TimeoutExpired("BARE_PLAN_SECRET", 180)
+                if failure == "plan-removal":
+                    return b"Remv BARE_PLAN_SECRET\n"
+                if failure == "plan-install-count":
+                    return b"Inst BARE_PLAN_SECRET\n" * 33
+                if failure == "plan-invalid-encoding":
+                    return b"\xff BARE_PLAN_SECRET\n"
                 return b"Inst apparmor\nInst apparmor-profiles\nInst bubblewrap\n"
             if "/usr/bin/dpkg-query -W" in joined:
                 return b"ii \tapparmor-profiles\t4.0.1really4.0.1-0ubuntu0.24.04.7\tall\n"
@@ -282,7 +294,7 @@ class AcquirerBehavior(unittest.TestCase):
                 ),
                 sys=types.SimpleNamespace(
                     version_info=(3, 11),
-                    stderr=types.SimpleNamespace(buffer=io.BytesIO()),
+                    stderr=types.SimpleNamespace(buffer=diagnostics if diagnostics is not None else io.BytesIO()),
                 ),
             )
             if invoke_main:
@@ -450,6 +462,35 @@ class AcquirerBehavior(unittest.TestCase):
         ):
             with self.subTest(plan=plan[:16]), self.assertRaises(self.error):
                 self.acquirer["validate_install_plan"](plan)
+
+    def test_plan_failures_emit_specific_fixed_reason_without_exposing_the_plan(self):
+        for scenario, reason in (
+            ("status-drift", "dpkg-status-identity-drift"),
+            ("simulation", "apt-simulation-failed"),
+            ("simulation-spawn", "apt-simulation-failed"),
+            ("simulation-timeout", "apt-simulation-failed"),
+            ("plan-removal", "plan-removal"),
+            ("plan-install-count", "plan-install-count"),
+            ("plan-invalid-encoding", "plan-invalid-encoding"),
+        ):
+            with self.subTest(scenario=scenario):
+                sink = io.BytesIO()
+                with self.assertRaises(SystemExit) as raised:
+                    self.acquire_fixture(scenario, invoke_main=True, diagnostics=sink)
+                self.assertEqual(raised.exception.code, 1)
+                expected = (
+                    "::error::trusted compatibility sandbox filesystem boundary unsafe "
+                    f"phase=package-acquisition-plan reason={reason}\n"
+                ).encode("ascii")
+                self.assertEqual(sink.getvalue(), expected)
+                self.assertEqual(self.supervisor["diagnostics"][expected], 85)
+                self.assertNotIn(b"BARE_PLAN_SECRET", sink.getvalue())
+
+    def test_plan_install_count_preserves_the_existing_acceptance_boundary(self):
+        self.acquirer["validate_install_plan"](b"Inst bubblewrap\n" * 32)
+        with self.assertRaises(self.error) as raised:
+            self.acquirer["validate_install_plan"](b"Inst bubblewrap\n" * 33)
+        self.assertEqual(raised.exception.args, ("plan-install-count",))
 
     def test_update_install_and_download_fail_closed(self):
         self.assertEqual(self.source.count("require_success(run("), 3)
@@ -738,6 +779,26 @@ class AcquirerBehavior(unittest.TestCase):
                         self.acquirer["ACQUISITION_DIAGNOSTICS"][phase],
                     )
                     self.assertNotIn(b"BARE_CLASSIFICATION_SECRET", sink.buffer.getvalue())
+
+            for phase, error in (
+                ("package-acquisition-plan", self.error("BARE_UNKNOWN_REASON_SECRET")),
+                ("package-acquisition-plan", self.error(["BARE_UNKNOWN_REASON_SECRET"])),
+                ("package-acquisition-install", self.error("plan-removal")),
+            ):
+                with self.subTest(phase=phase, malformed_reason=True):
+                    sink = Sink()
+                    self.acquirer["sys"] = types.SimpleNamespace(stderr=sink)
+
+                    def malformed_reason(selected=phase, failure=error):
+                        self.acquirer["CURRENT_PHASE"] = selected
+                        raise failure
+
+                    self.acquirer["acquire"] = malformed_reason
+                    with self.assertRaises(SystemExit) as raised:
+                        self.acquirer["main"]()
+                    self.assertEqual(raised.exception.code, 1)
+                    self.assertEqual(sink.buffer.getvalue(), self.acquirer["ACQUISITION_DIAGNOSTICS"][phase])
+                    self.assertNotIn(b"BARE_UNKNOWN_REASON_SECRET", sink.buffer.getvalue())
 
             sink = Sink()
             self.acquirer["sys"] = types.SimpleNamespace(stderr=sink)

@@ -85,3 +85,21 @@ graph resolution in the credentialless lane is not an acceptable rollback;
 any replacement must retain immutable provenance-bound bytes, bounded archive
 validation, graph preservation, credential scrubbing, and fail-closed swap
 semantics.
+
+## 2026-12-16 amendment: bind the npm startup environment and artifact digest
+
+[verjson-ai#999](https://github.com/verJSON/verjson-ai/issues/999) exposed a missing
+handoff: the AI entrypoint requires a SHA-256 digest, while the shared executor
+verified only the acquisition SHA-512. Derive the additional digest from that
+same verified in-memory snapshot; pass it with the sealed artifact and provenance.
+Never re-read the candidate's pathname to compute the handoff digest.
+
+Restore the intended credentialless execution boundary before npm itself starts:
+use an explicit environment allowlist with `/usr/bin/env -i`, fixed Bash script
+shell, `/dev/null` user configuration, and a distinct sealed empty global
+configuration inside the sandbox. Preserve the existing validated service grant
+and verified package/range/version/base metadata. Ambient shell and Node startup
+hooks, arbitrary runner variables and npm configuration overrides are excluded.
+This applies to every compatibility consumer; it changes no live rule, registry
+policy or package-retention setting. Consumer workflow rollout and required-run
+provenance remain separate delivery gates.
