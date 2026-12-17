@@ -44,6 +44,7 @@ class RequiredWorkflowIdentityTest(unittest.TestCase):
                         ["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", str(owned_root)],
                         check=True,
                     )
+            # Later owned roots must still be restored after interruption.
             except BaseException as error:
                 failures.append(error)
         if failures:
@@ -1417,7 +1418,9 @@ def _d1_probe_supervisor(arguments, *, environment, pass_fds, host_signals, cwd=
             stderr=subprocess.PIPE,
             text=True,
         )
-        # LIFO finalizers kill/reap only this handle after its observations.
+        # LIFO finalizers reap this handle before closing its captured pipes.
+        cleanup_stack.callback(child.stdout.close)
+        cleanup_stack.callback(child.stderr.close)
         cleanup_stack.callback(child.wait, timeout=5)
         cleanup_stack.callback(child.kill)
         child_stdout, child_stderr = child.communicate()

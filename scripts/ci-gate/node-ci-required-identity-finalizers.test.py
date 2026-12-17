@@ -192,6 +192,8 @@ class FixtureFinalizerContracts(unittest.TestCase):
                             namespace['_d1_probe_supervisor'](arguments, environment={}, pass_fds=(stream.fileno(),), host_signals=None)
             self.assertIsNotNone(children[0].process.returncode, 'probe child was not finalized and reaped')
             self.assertTrue(children[0].waits)
+            self.assertTrue(children[0].process.stdout.closed, 'probe stdout pipe was not closed')
+            self.assertTrue(children[0].process.stderr.closed, 'probe stderr pipe was not closed')
         finally:
             for child in children:
                 self.stop_test_child(child)
