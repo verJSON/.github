@@ -212,3 +212,7 @@ The generated contract continues to pin the normalized verification script body.
 ## 2026-11-15 amendment — pinned gitlink file dependencies are admitted by ADR 0267
 
 The container residual above is narrowed by [ADR 0267](../0267-container-gitlink-file-dependencies/README.md) (#2087). A `file:` dependency whose lock target is a gitlink pinned in the published commit may pass acquisition. Git dependencies and every other unresolved entry stay rejected. The credentialed command remains `npm ci --ignore-scripts`, and it runs only on npm 11 or newer when a gitlink is admitted, so the npm 10 link `prepare` path stays unreachable. The gitlink's own `npm ci` runs in a later step with the package token empty. `container-deployment.yml` is unchanged.
+
+## 2026-12-17 refinement — preserve ASCII-only timeout validation
+
+The optional build-test timeout in [#2386](https://github.com/verJSON/.github/issues/2386), implemented in [PR #2472](https://github.com/verJSON/.github/pull/2472), follows the existing general character-class rule: zero or a bounded positive integer uses explicitly enumerated ASCII digits before Bash arithmetic. The canonical and generated protected workflows add exactly two reviewed guard sites; the inventory increases by those two entries without changing its classifier or exception list. Existing report-only deferral and early execution guards remain ahead of timeout validation. This restores the established invariant rather than introducing a guard-policy exception.

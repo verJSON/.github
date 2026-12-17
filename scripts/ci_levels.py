@@ -283,6 +283,8 @@ def _parse_inputs(value: Any, path: str, known_inputs: dict[str, str], errors: l
             errors.append(PlanError("unknown_input", item_path, f"node-ci.yml declares no input {key!r}"))
         elif not _matches_declared_type(item, known_inputs[key]):
             errors.append(PlanError("bad_input_value", item_path, f"node-ci.yml declares {key!r} as {known_inputs[key]}"))
+        elif key == "build-test-timeout-minutes" and not 0 <= item <= 360:
+            errors.append(PlanError("bad_input_value", item_path, "build-test-timeout-minutes must be an integer from 0 to 360"))
         elif isinstance(item, str) and not _inert_text(item):
             errors.append(
                 PlanError("bad_input_value", item_path, f"no expressions, lone surrogates, or more than {MAX_INPUT_LENGTH} characters")

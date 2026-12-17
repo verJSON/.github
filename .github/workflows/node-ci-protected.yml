@@ -204,6 +204,11 @@ on:
         required: false
         type: number
         default: 30
+      build-test-timeout-minutes:
+        description: Build-test job minutes (1-360); 0 inherits timeout-minutes
+        required: false
+        type: number
+        default: 0
       cache:
         description: Upload a job-scoped npm cache when cache-dependency-path matches a lockfile
         required: false
@@ -2455,7 +2460,7 @@ jobs:
     # Private keeps the secretless-first catalog shape (ADR 0234 / 0033 / 0240).
     # runner-lane: secretless-first
     runs-on: ${{ github.event.repository.private != true && 'ubuntu-24.04' || ((inputs.secretless-pr || inputs.secretless-trusted-ref) && needs.eligibility.result == 'success' && fromJSON(vars.CI_LANE_UNTRUSTED || '["ubuntu-24.04"]') || (inputs.secretless-pr || inputs.secretless-trusted-ref) && 'ubuntu-24.04' || inputs.runner != '' && fromJSON(inputs.runner) || github.repository_owner != (vars.CI_PROFILE_OWNER || 'Verjson') && 'ubuntu-24.04' || github.event.repository.private == true && fromJSON(vars.CI_LANE_TRUSTED || vars.CI_LANE_FALLBACK || '["ubuntu-24.04"]') || (vars.CI_PROFILE_OWNER || 'Verjson') != 'Verjson' && fromJSON(vars.CI_LANE_UNTRUSTED || '["ubuntu-24.04"]') || fromJSON(vars.CI_LANE_UNTRUSTED || vars.CI_LANE_FALLBACK || '["ubuntu-24.04"]')) }}
-    timeout-minutes: ${{ inputs.timeout-minutes }}
+    timeout-minutes: ${{ inputs.build-test-timeout-minutes || inputs.timeout-minutes }}
     permissions:
       actions: read
       contents: read
@@ -2489,6 +2494,14 @@ jobs:
         run: |
           echo "::error::secretless build prerequisites did not succeed (eligibility=${ELIGIBILITY_RESULT}, acquisition=${ACQUISITION_RESULT}); inspect both job results before retrying." >&2
           exit 1
+      - name: Validate build-test timeout override
+        if: needs.eligibility.outputs.should-run != 'false'
+        env:
+          BUILD_TEST_TIMEOUT: ${{ toJSON(inputs.build-test-timeout-minutes) }}
+        run: |
+          if ! [[ "$BUILD_TEST_TIMEOUT" =~ ^(0|[123456789][0123456789]{0,2})$ ]] || ((BUILD_TEST_TIMEOUT > 360)); then
+            echo '::error::build-test-timeout-minutes must be an integer from 0 to 360' >&2; exit 1;
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: needs.eligibility.outputs.should-run != 'false'
         with:
@@ -2819,6 +2832,7 @@ jobs:
           BUILD_ARTIFACT_RUNTIME_INPUT_CI_LEVEL_ID: ${{ toJSON(inputs.ci-level-id) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_CI_LEVEL_FAIL_FAST: ${{ toJSON(inputs.ci-level-fail-fast) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_TIMEOUT_MINUTES: ${{ toJSON(inputs.timeout-minutes) }}
+          BUILD_ARTIFACT_RUNTIME_INPUT_BUILD_TEST_TIMEOUT_MINUTES: ${{ toJSON(inputs.build-test-timeout-minutes) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_CACHE: ${{ toJSON(inputs.cache) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_CACHE_MAX_MB: ${{ toJSON(inputs.cache-max-mb) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_CACHE_DEPENDENCY_PATH: ${{ toJSON(inputs.cache-dependency-path) }}

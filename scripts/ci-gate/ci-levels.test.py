@@ -863,6 +863,42 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(codes(levels({"id": "a", "inputs": {"timeout-minutes": True}})), ["bad_input_value"])
         self.assertEqual(codes(levels({"id": "a", "inputs": {"timeout-minutes": 45, "cache": True}})), [])
 
+    def test_browser_legs_carry_independent_build_timeout_overrides(self):
+        document = levels(
+            {"id": "chromium", "inputs": {"timeout-minutes": 47, "build-test-timeout-minutes": 75}},
+            {"id": "firefox", "inputs": {"timeout-minutes": 47}},
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            profile = Path(directory) / "ci-levels.json"
+            profile.write_text(json.dumps(document))
+            result = run_generator(SHA, "--levels", str(profile))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        jobs = yaml.safe_load(result.stdout)["jobs"]
+        self.assertEqual(jobs["chromium"]["with"]["build-test-timeout-minutes"], 75)
+        self.assertEqual(jobs["chromium"]["with"]["timeout-minutes"], 47)
+        self.assertNotIn("build-test-timeout-minutes", jobs["firefox"]["with"])
+        self.assertEqual(jobs["firefox"]["with"]["timeout-minutes"], 47)
+
+    def test_build_timeout_override_accepts_sentinel_and_boundaries(self):
+        for value in (0, 1, 360):
+            with self.subTest(value=value):
+                document = levels({"id": "browser", "inputs": {
+                    "timeout-minutes": 47, "build-test-timeout-minutes": value,
+                }})
+                with tempfile.TemporaryDirectory() as directory:
+                    profile = Path(directory) / "ci-levels.json"
+                    profile.write_text(json.dumps(document))
+                    result = run_generator(SHA, "--levels", str(profile))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                inputs = yaml.safe_load(result.stdout)["jobs"]["browser"]["with"]
+                self.assertEqual(inputs["build-test-timeout-minutes"], value)
+                self.assertEqual(inputs["timeout-minutes"], 47)
+
+    def test_build_timeout_override_rejects_invalid_values_before_emission(self):
+        for value in (-1, 361, 1.5, True, "60"):
+            with self.subTest(value=value):
+                self.assertEqual(codes(levels({"id": "browser", "inputs": {"build-test-timeout-minutes": value}})), ["bad_input_value"])
+
     def test_lone_surrogates_are_rejected(self):
         text = '{"version":1,"levels":[{"id":"a","inputs":{"node-version":"\\ud800"}}]}'
         with self.assertRaises(ci_levels.LevelsError) as ctx:

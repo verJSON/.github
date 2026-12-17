@@ -10,12 +10,40 @@
 # Every negative case asserts the gate, the exit code, and the specific reason.
 set -uo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
+# Each CI entry owns a fresh process, temporary root, PATH and call counters.
+suites=(receipt/core citation/refetch citation/archive archive/lane receipt/refetch companion/io diagnostics/helper diagnostics/caller)
+if [ "$#" -eq 1 ] && [ "$1" = --list-suites ]; then
+  printf '%s\n' "${suites[@]}"
+  exit 0
+fi
+if [ "$#" -eq 0 ]; then
+  aggregate_status=0
+  for selected_suite in "${suites[@]}"; do
+    bash "${BASH_SOURCE[0]}" --suite "$selected_suite" || aggregate_status=1
+  done
+  exit "$aggregate_status"
+fi
+if [ "$#" -ne 2 ] || [ "$1" != --suite ]; then
+  printf 'usage: %s [--list-suites | --suite NAME]\n' "$0" >&2
+  exit 2
+fi
+suite="$2"
+case "$suite" in
+  receipt/core|citation/refetch|citation/archive|archive/lane|receipt/refetch|companion/io|diagnostics/helper|diagnostics/caller) ;;
+  *) printf 'unknown receipt suite: %s\n' "$suite" >&2; exit 2 ;;
+esac
+command -v jq >/dev/null 2>&1 || { printf 'jq is required for receipt fixtures\n' >&2; exit 1; }
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/assert-mergeable-head.sh"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || exit 1
 trap 'rm -rf "$tmp"' EXIT
 fails=0
-pass() { printf 'ok   - %s\n' "$1"; }
+: >"$tmp/case-labels" || exit 1
+pass() {
+  printf 'ok   - %s\n' "$1"
+  printf '%s\n' "$1" >>"$tmp/case-labels" || exit 1
+}
 fail() { printf 'FAIL - %s\n' "$1"; fails=$((fails + 1)); }
 
 REPO=verJSON/verjson-identity-contracts
@@ -41,6 +69,7 @@ CITATION="<!-- arb-consensus:v1 run:$ARB_RUN slate:$ARB_SLATE archive:$ARB_ARCHI
 # Archive must carry a recomputable canonical-slate-json fence (#2189).
 ARCHIVE_TEXT="# chair"$'\n'"run \`$ARB_RUN\`"$'\n'"slate digest \`$ARB_SLATE\`"$'\n'"\`\`\`canonical-slate-json"$'\n'"$ARB_SLATE_JSON"$'\n'"\`\`\`"$'\n'
 ARCHIVE_B64="$(printf '%s' "$ARCHIVE_TEXT" | base64 -w0 2>/dev/null || printf '%s' "$ARCHIVE_TEXT" | base64)"
+readonly CANONICAL_ARCHIVE_B64="$ARCHIVE_B64"
 
 mkdir -p "$tmp/bin"
 cat >"$tmp/bin/gh" <<'GH'
@@ -173,6 +202,7 @@ default_check_runs="$(printf '{"total_count":3,"check_runs":[%s,%s,%s]}' \
 DEFAULT_REPO="$REPO"
 reset_env() { # [target-repo]
   REPO="${1:-$DEFAULT_REPO}"
+  export ARCHIVE_B64="$CANONICAL_ARCHIVE_B64"
   : >"$CALLS"
   printf '0\n' >"$REVIEW_LIST_CALLS"
   unset LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
@@ -332,6 +362,141 @@ expect_duplicate_refetch() { # review-id review-description valid-review-json
   done
 }
 
+setup_archive_lane() {
+LANE_REPO=verJSON/.github
+LANE_ADR=docs/decisions/0309-example-delivery-arb
+LANE_BASE_SHA=cccccccccccccccccccccccccccccccccccccccc
+# Like GitHub, a removed file's contents_url names the base, every other file's the head.
+pr_file() { # status filename
+  jq -nc --arg status "$1" --arg name "$2" --arg repo "$LANE_REPO" --arg head "$HEAD_SHA" --arg base "$LANE_BASE_SHA" \
+    '{filename: $name, status: $status,
+      contents_url: "https://api.github.com/repos/\($repo)/contents/\($name | @uri)?ref=\(if $status == "removed" then $base else $head end)"}'
+}
+archive_only_files="[$(pr_file added "$LANE_ADR/arb-record.md"),$(pr_file added "$LANE_ADR/README.md"),$(pr_file modified docs/decisions/README.md),$(pr_file added NEXT/2026-11-25-issue-1-example-archive.md)]"
+reset_lane_env() {
+  reset_env "$LANE_REPO"
+  archived=docs/decisions/0271-arb-consensus-is-approval-authority/arb-record.md
+  SECOND_ADR=docs/decisions/0310-second-delivery-arb
+  export REVIEWS_FIXTURE="[$receipt]"
+  export FILES_FIXTURE="$archive_only_files"
+}
+
+reset_lane_env
+CITATION_REQUIRED="an exact-head preceding arb-consensus citation COMMENT is required before autonomous merge"
+LANE_SKIPPED="the archive-only admission lane does not apply:"
+archived=docs/decisions/0271-arb-consensus-is-approval-authority/arb-record.md
+SECOND_ADR=docs/decisions/0310-second-delivery-arb
+lane_tree_with_mode() { # path mode -> the archive PR's head tree with that entry's mode
+  jq -c --arg p "$1" --arg mode "$2" '{truncated: false, tree: [.[] | {path: .filename, mode: "100644", type: "blob"}]}
+    | (.tree[] | select(.path == $p) | .mode) = $mode' <<<"$archive_only_files"
+}
+reset_lane_env
+lane_with_adr() { # adr-directory
+  jq -c --argjson record "$(pr_file added "$1/arb-record.md")" \
+    --argjson readme "$(pr_file added "$1/README.md")" '. + [$record, $readme]' <<<"$archive_only_files"
+}
+}
+
+setup_receipt_io() {
+cat >"$tmp/receipt-io-env.sh" <<'RECEIPT_IO'
+if [ "${0##*/}" = assert-mergeable-head.sh ]; then
+  mktemp() {
+    if [ "$#" -eq 1 ] && [ "$1" = -d ]; then
+      printf '%s\n' "$RECEIPT_SCRATCH"
+    else
+      command mktemp "$@"
+    fi
+  }
+elif [ "${0##*/}" = independent-review-receipt.sh ] && [ -n "${RECEIPT_VERIFIER_STARTED:-}" ]; then
+  if [ -n "${RECEIPT_DIAGNOSTIC_FAULT:-}" ]; then
+    exec >/dev/full 2>&1 || exit 90
+    mktemp() {
+      if [[ "$RECEIPT_DIAGNOSTIC_FAULT" == inventory-* ]]; then
+        if [ -e "$RECEIPT_INVENTORY.first-call" ]; then
+          case "$RECEIPT_DIAGNOSTIC_FAULT" in
+            inventory-create) return 1 ;;
+            *) printf '%s\n' "$RECEIPT_INVENTORY"; return ;;
+          esac
+        fi
+        : >"$RECEIPT_INVENTORY.first-call"
+      fi
+      command mktemp "$@"
+    }
+    rm() {
+      if [ "$RECEIPT_DIAGNOSTIC_FAULT" = inventory-cleanup ] && [ "${2:-}" = "$RECEIPT_INVENTORY" ]; then
+        return 1
+      fi
+      command rm "$@"
+    }
+  fi
+  : >"$RECEIPT_VERIFIER_STARTED"
+elif [ "${0##*/}" = arb-consensus-citation.sh ] && [ "${RECEIPT_DIAGNOSTIC_FAULT:-}" = citation-abnormal ]; then
+  exit 127
+fi
+RECEIPT_IO
+}
+
+setup_receipt_diagnostics() {
+setup_receipt_io
+mkdir "$tmp/missing-companion" || exit 1
+receipt_helper="$here/ci-gate/independent-review-receipt.sh"
+cp "$receipt_helper" "$tmp/missing-companion/" || exit 1
+}
+
+run_without_receipt_diagnostics() { # scenario helper|caller
+  local scenario="$1" entry="$2" helper="$receipt_helper"
+  local scratch="$tmp/diagnostic-$scenario-$entry" started inventory
+  started="$scratch.entered"
+  inventory="$scratch-inventory"
+  mkdir "$scratch" || exit 1
+  reset_env
+  case "$scenario" in
+    list) export FAIL_REVIEW_LIST_AT=1 ;;
+    fetch) export FAIL_REVIEW_REFETCH_ID=82 ;;
+    decode) export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY='{' ;;
+    schema)
+      REVIEW_REFETCH_BODY="$(jq -c '.body = null' <<<"$receipt")" || exit 1
+      export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
+      ;;
+    response-cleanup) export FAIL_RAW_REVIEW_CLEANUP_ID=82 ;;
+    latest-list) export FAIL_REVIEW_LIST_AT=2 ;;
+    companion-missing) helper="$tmp/missing-companion/independent-review-receipt.sh" ;;
+    inventory-write) ln -s /dev/full "$inventory" || exit 1 ;;
+    inventory-cleanup) : >"$inventory" || exit 1 ;;
+    citation-fault) export FAIL_ARCHIVE=1 ;;
+    result-open) mkdir "$scratch/receipt.tsv" || exit 1 ;;
+    result-write) ln -s /dev/full "$scratch/receipt.tsv" || exit 1 ;;
+  esac
+  local -x RECEIPT_DIAGNOSTIC_FAULT="$scenario" RECEIPT_SCRATCH="$scratch"
+  local -x RECEIPT_VERIFIER_STARTED="$started" RECEIPT_INVENTORY="$inventory"
+  local -x BASH_ENV="$tmp/receipt-io-env.sh"
+  if [ "$entry" = helper ]; then
+    OUT="$(bash "$helper" "$REPO" "$PR" "$HEAD_SHA" "$scratch/receipt.tsv" 2>&1)"
+    RC=$?
+    if [ -e "$started" ] && [ "$RC" -eq 3 ] && [ -z "$OUT" ]; then
+      pass "$scenario preserves verifier exit 3 with unwritable diagnostics"
+    else
+      fail "$scenario did not preserve verifier exit 3 with unwritable diagnostics (rc=$RC, output: $OUT)"
+    fi
+  else
+    run
+    if [ ! -e "$started" ]; then
+      fail "$scenario did not start the real verifier"
+    fi
+    expect "$scenario stays unevaluated when the verifier cannot write diagnostics" 1 \
+      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA:"
+  fi
+}
+
+run_with_verifier() { # verifier-body
+  rm -rf "$tmp/stubbed"; mkdir -p "$tmp/stubbed/ci-gate"
+  cp "$script" "$tmp/stubbed/assert-mergeable-head.sh"
+  printf '#!/usr/bin/env bash\n%s\n' "$1" >"$tmp/stubbed/ci-gate/independent-review-receipt.sh"
+  OUT="$(bash "$tmp/stubbed/assert-mergeable-head.sh" "$REPO" "$PR" 2>&1)"
+  RC=$?
+}
+
+suite_receipt_core() {
 # --- absent ---------------------------------------------------------------------
 reset_env
 REVIEWS_FIXTURE='[]'
@@ -362,6 +527,205 @@ else
   fail "a receipt from the pull request's author passes Gate R and is named shared-identity-review (rc=$RC, output: $OUT)"
 fi
 
+# --- scope -----------------------------------------------------------------------
+# A base ref without the organization's arm rule is not promotion-enabled: Gate R
+# neither demands a receipt nor reads the reviews.
+reset_env
+RULES_FIXTURE="[$status_rule]"
+REVIEWS_FIXTURE='[]'
+run
+if [ "$RC" -eq 0 ] && [ "$OUT" = true ] && ! grep -q '/reviews' "$CALLS"; then
+  pass "a repository without the arm rule is not asked for a receipt"
+else
+  fail "a repository without the arm rule is not asked for a receipt (rc=$RC, output: $OUT)"
+fi
+
+# Gate R recognizes the arm by the identity the reviewed arm ruleset image requires. If
+# that image moves and the script does not, Gate R would stop seeing armed repositories.
+config="$here/../config/ai-review-required-workflow-rollout.json"
+reviewed_arm="$(jq -r '[.arm_ruleset.rules[] | select(.type == "workflows") | .parameters.workflows[]
+  | "\(.repository_id) \(.path)"] | unique | join(",")' "$config")"
+script_arm="$(sed -n 's/^readonly ARM_WORKFLOW_REPOSITORY_ID=//p' "$script") $(sed -n 's/^readonly ARM_WORKFLOW_PATH=//p' "$script")"
+if [ -n "$reviewed_arm" ] && [ "$reviewed_arm" = "$script_arm" ]; then
+  pass "Gate R's arm identity equals the reviewed arm ruleset image"
+else
+  fail "Gate R's arm identity equals the reviewed arm ruleset image (script: $script_arm, config: $reviewed_arm)"
+fi
+
+# An entry at the arm's path whose repository cannot be read must not read as "not
+# promotion-enabled", which is the direction that skips the receipt.
+reset_env
+RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workflows[0]) |= del(.repository_id)' <<<"$RULES_FIXTURE")"
+RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0] |= del(.repository_id)' <<<"$RULESET_FIXTURE")"
+REVIEWS_FIXTURE='[]'
+run
+expect "an arm-path workflows entry without a repository id faults before receipt classification" 1 \
+  "Gate W: the workflows rules of main carry a rule it cannot read"
+
+# A present but non-numeric id is the same unreadable repository, not a foreign one: a
+# truthiness check would accept the string and then find it unequal to the numeric arm.
+reset_env
+RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workflows[0].repository_id) |= tostring' <<<"$RULES_FIXTURE")"
+RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0].repository_id |= tostring' <<<"$RULESET_FIXTURE")"
+REVIEWS_FIXTURE='[]'
+run
+expect "an arm-path workflows entry with a string repository id faults before receipt classification" 1 \
+  "Gate W: the workflows rules of main carry a rule it cannot read"
+
+# --- malformed -------------------------------------------------------------------
+reset_env
+REVIEWS_FIXTURE="[$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer User "LGTM $MARKER")]"
+run
+expect "a receipt marker inside other text fails Gate R" 6 \
+  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
+
+# Only a COMMENTED review carries the receipt: a dismissed review keeps its exact-head
+# commit and its marker body, so the state is the one field that withdraws it.
+reset_env
+REVIEWS_FIXTURE="[$(review 82 DISMISSED "$HEAD_SHA" independent-reviewer User "$MARKER")]"
+run
+expect "a dismissed review carrying a valid marker fails Gate R" 6 \
+  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
+
+# --- stale head ------------------------------------------------------------------
+# The receipt the reviewer published for the head before the last push.
+reset_env
+stale_marker="<!-- independent-review:v1 pr:$PR head:$OTHER_SHA verdict:approved -->"
+REVIEWS_FIXTURE="[$(review 82 COMMENTED "$OTHER_SHA" independent-reviewer User "$stale_marker")]"
+run
+expect "a receipt for the previous head fails Gate R" 6 \
+  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — an exact-head independent-review verdict is required before autonomous merge"
+
+# --- App-authored ----------------------------------------------------------------
+reset_env
+REVIEWS_FIXTURE="[$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer Bot "$MARKER")]"
+run
+expect "an App-authored receipt fails Gate R" 6 \
+  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — an exact-head independent-review verdict is required before autonomous merge"
+
+# --- superseded ------------------------------------------------------------------
+# A later exact-head verdict from the same reviewer governs, so a request for changes
+# after the receipt withdraws it.
+reset_env
+REVIEWS_FIXTURE="[$receipt,$(review 83 CHANGES_REQUESTED "$HEAD_SHA" independent-reviewer User 'one more fix')]"
+run
+expect "a later changes-requested verdict supersedes the receipt and fails Gate R" 6 \
+  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
+
+# A verdict that lands while the receipt is being revalidated also supersedes it.
+reset_env
+LATEST_REVIEWS_FIXTURE="[$receipt,$(review 83 COMMENTED "$HEAD_SHA" independent-reviewer User 'later verdict')]"
+export LATEST_REVIEWS_FIXTURE
+run
+expect "a verdict landing during revalidation supersedes the receipt and fails Gate R" 6 \
+  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — a later independent-review verdict superseded receipt 82"
+
+# --- insufficiently authorized ---------------------------------------------------
+reset_env
+REVIEWER_ROLE='write'
+run
+expect "a receipt from a write-only collaborator fails Gate R" 6 \
+  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — an exact-head independent-review verdict is required before autonomous merge"
+
+# --- unreadable ----------------------------------------------------------------------
+# A read that fails leaves the receipt unanswered, not refused: like every other API
+# failure in the assertion it exits 1, never 6, and names the read.
+# A reviewer whose permission cannot be read is unknown, not unprivileged. Skipping it
+# would let an older receipt govern past a newer verdict that may have withdrawn it.
+reset_env
+REVIEWS_FIXTURE="[$receipt,$(review 83 CHANGES_REQUESTED "$HEAD_SHA" second-maintainer User 'one more fix')]"
+export FAIL_PERMISSION_FOR=second-maintainer
+run
+expect "an unreadable reviewer permission leaves Gate R unevaluated and names the lookup that failed" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not read the repository permission of second-maintainer on $REPO"
+
+# The same holds on the revalidating search: a newer reviewer that appears only on the
+# second read, and whose permission cannot be read, must not let the receipt stand.
+reset_env
+LATEST_REVIEWS_FIXTURE="[$receipt,$(review 83 CHANGES_REQUESTED "$HEAD_SHA" second-maintainer User 'one more fix')]"
+export LATEST_REVIEWS_FIXTURE FAIL_PERMISSION_FOR=second-maintainer
+run
+expect "an unreadable permission on the revalidating search leaves Gate R unevaluated and names the lookup" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not read the repository permission of second-maintainer on $REPO"
+
+reset_env
+export FAIL_REVIEW_LIST=1
+run
+expect "an unreadable review listing leaves Gate R unevaluated and names the read that failed" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not list the reviews of $REPO#$PR"
+
+reset_env
+export FAIL_REVIEW_REFETCH_ID=82
+run
+expect "an unreadable selected receipt leaves Gate R unevaluated and names the re-fetch" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch independent-review verdict 82"
+
+reset_env
+REVIEW_REFETCH_BODY="$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer User '')"
+export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
+run
+expect "a readable review with withdrawn receipt content fails Gate R" 6 \
+  "latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
+
+# Only the revalidating listing fails: the receipt was found, but nothing proves that no
+# later verdict superseded it.
+reset_env
+export FAIL_REVIEW_LIST_AT=2
+run
+expect "an unreadable revalidating review listing leaves Gate R unevaluated" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not list the reviews of $REPO#$PR"
+
+reset_env
+PR_JSON_FIXTURE="$(jq -c '.author = null' <<<"$PR_JSON_FIXTURE")"
+run_with_verifier 'exit 0'
+expect "a verifier that passes without writing its result leaves Gate R unevaluated" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not read the verifier's result"
+
+reset_env
+PR_JSON_FIXTURE="$(jq -c '.author = null' <<<"$PR_JSON_FIXTURE")"
+# A digit prefix is not a review id: only an anchored match rejects it.
+run_with_verifier 'printf "%s\t%s\n" 82x independent-reviewer >"$4"'
+expect "a verifier result without a numeric review id leaves Gate R unevaluated" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: the verifier's result is malformed"
+
+reset_env
+PR_JSON_FIXTURE="$(jq -c '.author = null' <<<"$PR_JSON_FIXTURE")"
+run_with_verifier 'printf "%s\t\n" 82 >"$4"'
+expect "a verifier result without a reviewer leaves Gate R unevaluated" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: the verifier's result is malformed"
+
+reset_env
+run_with_verifier 'echo "::error::pull request number is malformed"; exit 2'
+expect "a verifier usage failure (exit 2) leaves Gate R unevaluated, not refused" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: its receipt verifier exited with unexpected status 2"
+
+reset_env
+run_with_verifier 'kill -TERM $$'
+expect "a verifier killed by a signal leaves Gate R unevaluated, not refused" 1 \
+  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: its receipt verifier exited with unexpected status 143"
+
+# --- verifier unavailable ------------------------------------------------------------
+# Gate R runs the verifier beside this script in the canonical checkout. A copy of the
+# script without it cannot evaluate the receipt: that is exit 1, not a receipt refusal.
+reset_env
+mkdir -p "$tmp/standalone"
+cp "$script" "$tmp/standalone/assert-mergeable-head.sh"
+OUT="$(bash "$tmp/standalone/assert-mergeable-head.sh" "$REPO" "$PR" 2>&1)"
+RC=$?
+expect "a script copied without its receipt verifier cannot evaluate Gate R" 1 \
+  "Gate R cannot evaluate $REPO#$PR: its receipt verifier $tmp/standalone/ci-gate/independent-review-receipt.sh is missing; run the assertion from a canonical verJSON/.github checkout"
+}
+
+suite_citation_refetch() {
+expect_unreadable_refetch 81 'arb-consensus citation review' "$citation"
+expect_typed_refetch 81 'arb-consensus citation review' "$citation"
+expect_exact_refetch_id 81 'arb-consensus citation review' "$citation"
+expect_large_integral_refetch_id 81 'arb-consensus citation review' "$citation"
+expect_cleanup_fault 81 'arb-consensus'
+expect_duplicate_refetch 81 'arb-consensus citation review' "$citation"
+}
+
+suite_citation_archive() {
 # --- arb-consensus citation (#2184) ------------------------------------------------
 # Marker receipt alone is insufficient once Gate R parses the preceding COMMENT.
 reset_env
@@ -378,12 +742,6 @@ for http in 502 404; do
     "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch arb-consensus citation review 81"
 done
 
-expect_unreadable_refetch 81 'arb-consensus citation review' "$citation"
-expect_typed_refetch 81 'arb-consensus citation review' "$citation"
-expect_exact_refetch_id 81 'arb-consensus citation review' "$citation"
-expect_large_integral_refetch_id 81 'arb-consensus citation review' "$citation"
-expect_cleanup_fault 81 'arb-consensus'
-expect_duplicate_refetch 81 'arb-consensus citation review' "$citation"
 
 reset_env
 REVIEW_REFETCH_BODY="$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User 'Edited citation')"
@@ -536,27 +894,10 @@ run
 expect "a citation whose archive locator is not $ARB_ARCHIVE_REPO fails Gate R" 6 \
   "arb-consensus archive locator must name $ARB_ARCHIVE_REPO"
 
-# --- archive-only admission lane (#2285) ------------------------------------------
-# A verJSON/.github pull request that only archives chair records needs no citation:
-# the exact-head receipt remains required. Each case starts from a conforming archive
-# PR with a receipt and no citation, and changes the one fact under test.
-LANE_REPO=verJSON/.github
-LANE_ADR=docs/decisions/0309-example-delivery-arb
-LANE_BASE_SHA=cccccccccccccccccccccccccccccccccccccccc
-# Like GitHub, a removed file's contents_url names the base, every other file's the head.
-pr_file() { # status filename
-  jq -nc --arg status "$1" --arg name "$2" --arg repo "$LANE_REPO" --arg head "$HEAD_SHA" --arg base "$LANE_BASE_SHA" \
-    '{filename: $name, status: $status,
-      contents_url: "https://api.github.com/repos/\($repo)/contents/\($name | @uri)?ref=\(if $status == "removed" then $base else $head end)"}'
-}
-archive_only_files="[$(pr_file added "$LANE_ADR/arb-record.md"),$(pr_file added "$LANE_ADR/README.md"),$(pr_file modified docs/decisions/README.md),$(pr_file added NEXT/2026-11-25-issue-1-example-archive.md)]"
-reset_lane_env() {
-  reset_env "$LANE_REPO"
-  export REVIEWS_FIXTURE="[$receipt]"
-  export FILES_FIXTURE="$archive_only_files"
 }
 
-reset_lane_env
+suite_archive_lane() {
+setup_archive_lane
 run
 if [ "$RC" -eq 0 ] && [ "$(tail -n 1 <<<"$OUT")" = true ] \
   && grep -qF -- "::notice::archive-only admission lane: $LANE_REPO#$PR head $HEAD_SHA only archives ARB chair records; no arb-consensus citation is required" <<<"$OUT" \
@@ -576,8 +917,6 @@ else
   fail "the archive-only lane reads its file list in one unpaginated request (rc=$RC, calls: $(grep '/files' "$CALLS"))"
 fi
 
-CITATION_REQUIRED="an exact-head preceding arb-consensus citation COMMENT is required before autonomous merge"
-LANE_SKIPPED="the archive-only admission lane does not apply:"
 
 reset_lane_env
 FILES_FIXTURE="$(jq -c --argjson extra "$(pr_file added scripts/example.sh)" '. + [$extra]' <<<"$archive_only_files")"
@@ -601,7 +940,6 @@ expect "a pull request that only edits the index and adds a fragment still requi
 
 # Archived records are immutable: editing one is never an archive.
 reset_lane_env
-archived=docs/decisions/0271-arb-consensus-is-approval-authority/arb-record.md
 FILES_FIXTURE="$(jq -c --argjson edit "$(pr_file modified "$archived")" '. + [$edit]' <<<"$archive_only_files")"
 run
 expect "an archive PR that modifies an existing record still requires a citation" 6 \
@@ -671,11 +1009,6 @@ expect "an archive PR whose added record resolves to another path still requires
 
 # The head's tree, not the Contents API, says what each added path is. A record that is
 # a symlink is not an archive, whatever its target holds.
-lane_tree_with_mode() { # path mode -> the archive PR's head tree with that entry's mode
-  jq -c --arg p "$1" --arg mode "$2" '{truncated: false, tree: [.[] | {path: .filename, mode: "100644", type: "blob"}]}
-    | (.tree[] | select(.path == $p) | .mode) = $mode' <<<"$archive_only_files"
-}
-reset_lane_env
 TREE_FIXTURE="$(lane_tree_with_mode "$LANE_ADR/arb-record.md" 120000)"
 export TREE_FIXTURE
 run
@@ -750,7 +1083,6 @@ expect "an archive PR that removes an archived ADR still requires a citation" 6 
 
 # Moving an archived record into a new ADR directory is not adding one.
 reset_lane_env
-SECOND_ADR=docs/decisions/0310-second-delivery-arb
 FILES_FIXTURE="$(jq -c --argjson record "$(pr_file renamed "$SECOND_ADR/arb-record.md")" \
   --argjson readme "$(pr_file added "$SECOND_ADR/README.md")" '. + [$record, $readme]' <<<"$archive_only_files")"
 run
@@ -773,10 +1105,6 @@ expect "an archive PR that adds a record below docs/Decisions still requires a c
   "$CITATION_REQUIRED; $LANE_SKIPPED docs/Decisions/0310-second-delivery-arb/arb-record.md (added) is outside the archive-only shape"
 
 # ADR directories are NNNN-<lowercase-kebab-slug>; any other name is not an ADR.
-lane_with_adr() { # adr-directory
-  jq -c --argjson record "$(pr_file added "$1/arb-record.md")" \
-    --argjson readme "$(pr_file added "$1/README.md")" '. + [$record, $readme]' <<<"$archive_only_files"
-}
 reset_lane_env
 FILES_FIXTURE="$(lane_with_adr docs/decisions/0310-Second_Delivery-ARB)"
 run
@@ -846,161 +1174,18 @@ run
 expect "an archive PR whose NEXT fragment name has a control character still requires a citation" 6 \
   "$CITATION_REQUIRED; $LANE_SKIPPED NEXT/2026-11-25-issue-1-ex ample.md (added) is outside the archive-only shape"
 
-# --- scope -----------------------------------------------------------------------
-# A base ref without the organization's arm rule is not promotion-enabled: Gate R
-# neither demands a receipt nor reads the reviews.
-reset_env
-RULES_FIXTURE="[$status_rule]"
-REVIEWS_FIXTURE='[]'
-run
-if [ "$RC" -eq 0 ] && [ "$OUT" = true ] && ! grep -q '/reviews' "$CALLS"; then
-  pass "a repository without the arm rule is not asked for a receipt"
-else
-  fail "a repository without the arm rule is not asked for a receipt (rc=$RC, output: $OUT)"
-fi
+}
 
-# Gate R recognizes the arm by the identity the reviewed arm ruleset image requires. If
-# that image moves and the script does not, Gate R would stop seeing armed repositories.
-config="$here/../config/ai-review-required-workflow-rollout.json"
-reviewed_arm="$(jq -r '[.arm_ruleset.rules[] | select(.type == "workflows") | .parameters.workflows[]
-  | "\(.repository_id) \(.path)"] | unique | join(",")' "$config")"
-script_arm="$(sed -n 's/^readonly ARM_WORKFLOW_REPOSITORY_ID=//p' "$script") $(sed -n 's/^readonly ARM_WORKFLOW_PATH=//p' "$script")"
-if [ -n "$reviewed_arm" ] && [ "$reviewed_arm" = "$script_arm" ]; then
-  pass "Gate R's arm identity equals the reviewed arm ruleset image"
-else
-  fail "Gate R's arm identity equals the reviewed arm ruleset image (script: $script_arm, config: $reviewed_arm)"
-fi
-
-# An entry at the arm's path whose repository cannot be read must not read as "not
-# promotion-enabled", which is the direction that skips the receipt.
-reset_env
-RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workflows[0]) |= del(.repository_id)' <<<"$RULES_FIXTURE")"
-RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0] |= del(.repository_id)' <<<"$RULESET_FIXTURE")"
-REVIEWS_FIXTURE='[]'
-run
-expect "an arm-path workflows entry without a repository id faults before receipt classification" 1 \
-  "Gate W: the workflows rules of main carry a rule it cannot read"
-
-# A present but non-numeric id is the same unreadable repository, not a foreign one: a
-# truthiness check would accept the string and then find it unequal to the numeric arm.
-reset_env
-RULES_FIXTURE="$(jq -c '(.[] | select(.type == "workflows") | .parameters.workflows[0].repository_id) |= tostring' <<<"$RULES_FIXTURE")"
-RULESET_FIXTURE="$(jq -c '.rules[0].parameters.workflows[0].repository_id |= tostring' <<<"$RULESET_FIXTURE")"
-REVIEWS_FIXTURE='[]'
-run
-expect "an arm-path workflows entry with a string repository id faults before receipt classification" 1 \
-  "Gate W: the workflows rules of main carry a rule it cannot read"
-
-# --- malformed -------------------------------------------------------------------
-reset_env
-REVIEWS_FIXTURE="[$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer User "LGTM $MARKER")]"
-run
-expect "a receipt marker inside other text fails Gate R" 6 \
-  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
-
-# Only a COMMENTED review carries the receipt: a dismissed review keeps its exact-head
-# commit and its marker body, so the state is the one field that withdraws it.
-reset_env
-REVIEWS_FIXTURE="[$(review 82 DISMISSED "$HEAD_SHA" independent-reviewer User "$MARKER")]"
-run
-expect "a dismissed review carrying a valid marker fails Gate R" 6 \
-  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
-
-# --- stale head ------------------------------------------------------------------
-# The receipt the reviewer published for the head before the last push.
-reset_env
-stale_marker="<!-- independent-review:v1 pr:$PR head:$OTHER_SHA verdict:approved -->"
-REVIEWS_FIXTURE="[$(review 82 COMMENTED "$OTHER_SHA" independent-reviewer User "$stale_marker")]"
-run
-expect "a receipt for the previous head fails Gate R" 6 \
-  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — an exact-head independent-review verdict is required before autonomous merge"
-
-# --- App-authored ----------------------------------------------------------------
-reset_env
-REVIEWS_FIXTURE="[$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer Bot "$MARKER")]"
-run
-expect "an App-authored receipt fails Gate R" 6 \
-  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — an exact-head independent-review verdict is required before autonomous merge"
-
-# --- superseded ------------------------------------------------------------------
-# A later exact-head verdict from the same reviewer governs, so a request for changes
-# after the receipt withdraws it.
-reset_env
-REVIEWS_FIXTURE="[$receipt,$(review 83 CHANGES_REQUESTED "$HEAD_SHA" independent-reviewer User 'one more fix')]"
-run
-expect "a later changes-requested verdict supersedes the receipt and fails Gate R" 6 \
-  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
-
-# A verdict that lands while the receipt is being revalidated also supersedes it.
-reset_env
-LATEST_REVIEWS_FIXTURE="[$receipt,$(review 83 COMMENTED "$HEAD_SHA" independent-reviewer User 'later verdict')]"
-export LATEST_REVIEWS_FIXTURE
-run
-expect "a verdict landing during revalidation supersedes the receipt and fails Gate R" 6 \
-  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — a later independent-review verdict superseded receipt 82"
-
-# --- insufficiently authorized ---------------------------------------------------
-reset_env
-REVIEWER_ROLE='write'
-run
-expect "a receipt from a write-only collaborator fails Gate R" 6 \
-  "Gate R: $REPO#$PR head $HEAD_SHA has no valid ADR 0202 independent-review receipt — an exact-head independent-review verdict is required before autonomous merge"
-
-# --- unreadable ----------------------------------------------------------------------
-# A read that fails leaves the receipt unanswered, not refused: like every other API
-# failure in the assertion it exits 1, never 6, and names the read.
-# A reviewer whose permission cannot be read is unknown, not unprivileged. Skipping it
-# would let an older receipt govern past a newer verdict that may have withdrawn it.
-reset_env
-REVIEWS_FIXTURE="[$receipt,$(review 83 CHANGES_REQUESTED "$HEAD_SHA" second-maintainer User 'one more fix')]"
-export FAIL_PERMISSION_FOR=second-maintainer
-run
-expect "an unreadable reviewer permission leaves Gate R unevaluated and names the lookup that failed" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not read the repository permission of second-maintainer on $REPO"
-
-# The same holds on the revalidating search: a newer reviewer that appears only on the
-# second read, and whose permission cannot be read, must not let the receipt stand.
-reset_env
-LATEST_REVIEWS_FIXTURE="[$receipt,$(review 83 CHANGES_REQUESTED "$HEAD_SHA" second-maintainer User 'one more fix')]"
-export LATEST_REVIEWS_FIXTURE FAIL_PERMISSION_FOR=second-maintainer
-run
-expect "an unreadable permission on the revalidating search leaves Gate R unevaluated and names the lookup" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not read the repository permission of second-maintainer on $REPO"
-
-reset_env
-export FAIL_REVIEW_LIST=1
-run
-expect "an unreadable review listing leaves Gate R unevaluated and names the read that failed" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not list the reviews of $REPO#$PR"
-
-reset_env
-export FAIL_REVIEW_REFETCH_ID=82
-run
-expect "an unreadable selected receipt leaves Gate R unevaluated and names the re-fetch" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not re-fetch independent-review verdict 82"
-
+suite_receipt_refetch() {
 expect_unreadable_refetch 82 'independent-review verdict' "$receipt"
 expect_typed_refetch 82 'independent-review verdict' "$receipt"
 expect_exact_refetch_id 82 'independent-review verdict' "$receipt"
 expect_large_integral_refetch_id 82 'independent-review verdict' "$receipt"
 expect_cleanup_fault 82 'independent-review'
 expect_duplicate_refetch 82 'independent-review verdict' "$receipt"
+}
 
-reset_env
-REVIEW_REFETCH_BODY="$(review 82 COMMENTED "$HEAD_SHA" independent-reviewer User '')"
-export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
-run
-expect "a readable review with withdrawn receipt content fails Gate R" 6 \
-  "latest independent-review verdict is edited, withdrawn, dismissed, or not approving"
-
-# Only the revalidating listing fails: the receipt was found, but nothing proves that no
-# later verdict superseded it.
-reset_env
-export FAIL_REVIEW_LIST_AT=2
-run
-expect "an unreadable revalidating review listing leaves Gate R unevaluated" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not list the reviews of $REPO#$PR"
-
+suite_companion_io() {
 # --- citation companion contract ---------------------------------------------------
 run_with_citation_companion() { # companion-status-or-missing [staging-fault]
   local fixture="$tmp/citation-companion"
@@ -1065,43 +1250,7 @@ expect "a documented citation companion refusal still refuses admission" 6 \
   "an exact-head preceding arb-consensus citation COMMENT is required"
 
 # Exercise the assertion and real verifier with faults at their local output files.
-cat >"$tmp/receipt-io-env.sh" <<'RECEIPT_IO'
-if [ "${0##*/}" = assert-mergeable-head.sh ]; then
-  mktemp() {
-    if [ "$#" -eq 1 ] && [ "$1" = -d ]; then
-      printf '%s\n' "$RECEIPT_SCRATCH"
-    else
-      command mktemp "$@"
-    fi
-  }
-elif [ "${0##*/}" = independent-review-receipt.sh ] && [ -n "${RECEIPT_VERIFIER_STARTED:-}" ]; then
-  if [ -n "${RECEIPT_DIAGNOSTIC_FAULT:-}" ]; then
-    exec >/dev/full 2>&1 || exit 90
-    mktemp() {
-      if [[ "$RECEIPT_DIAGNOSTIC_FAULT" == inventory-* ]]; then
-        if [ -e "$RECEIPT_INVENTORY.first-call" ]; then
-          case "$RECEIPT_DIAGNOSTIC_FAULT" in
-            inventory-create) return 1 ;;
-            *) printf '%s\n' "$RECEIPT_INVENTORY"; return ;;
-          esac
-        fi
-        : >"$RECEIPT_INVENTORY.first-call"
-      fi
-      command mktemp "$@"
-    }
-    rm() {
-      if [ "$RECEIPT_DIAGNOSTIC_FAULT" = inventory-cleanup ] && [ "${2:-}" = "$RECEIPT_INVENTORY" ]; then
-        return 1
-      fi
-      command rm "$@"
-    }
-  fi
-  : >"$RECEIPT_VERIFIER_STARTED"
-elif [ "${0##*/}" = arb-consensus-citation.sh ] && [ "${RECEIPT_DIAGNOSTIC_FAULT:-}" = citation-abnormal ]; then
-  exit 127
-fi
-RECEIPT_IO
-
+setup_receipt_io
 reset_env
 receipt_scratch="$tmp/capture-open"
 mkdir -p "$receipt_scratch/receipt.out" || exit 1
@@ -1132,63 +1281,24 @@ for operation in open write; do
     "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not write independent-review receipt result"
 done
 
-# The original evaluation fault must survive a second failure delivering its diagnostic.
-mkdir "$tmp/missing-companion" || exit 1
-receipt_helper="$here/ci-gate/independent-review-receipt.sh"
-cp "$receipt_helper" "$tmp/missing-companion/" || exit 1
-run_without_receipt_diagnostics() { # scenario helper|caller
-  local scenario="$1" entry="$2" helper="$receipt_helper"
-  local scratch="$tmp/diagnostic-$scenario-$entry" started inventory
-  started="$scratch.entered"
-  inventory="$scratch-inventory"
-  mkdir "$scratch" || exit 1
-  reset_env
-  case "$scenario" in
-    list) export FAIL_REVIEW_LIST_AT=1 ;;
-    fetch) export FAIL_REVIEW_REFETCH_ID=82 ;;
-    decode) export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY='{' ;;
-    schema)
-      REVIEW_REFETCH_BODY="$(jq -c '.body = null' <<<"$receipt")" || exit 1
-      export REVIEW_REFETCH_ID=82 REVIEW_REFETCH_BODY
-      ;;
-    response-cleanup) export FAIL_RAW_REVIEW_CLEANUP_ID=82 ;;
-    latest-list) export FAIL_REVIEW_LIST_AT=2 ;;
-    companion-missing) helper="$tmp/missing-companion/independent-review-receipt.sh" ;;
-    inventory-write) ln -s /dev/full "$inventory" || exit 1 ;;
-    inventory-cleanup) : >"$inventory" || exit 1 ;;
-    citation-fault) export FAIL_ARCHIVE=1 ;;
-    result-open) mkdir "$scratch/receipt.tsv" || exit 1 ;;
-    result-write) ln -s /dev/full "$scratch/receipt.tsv" || exit 1 ;;
-  esac
-  local -x RECEIPT_DIAGNOSTIC_FAULT="$scenario" RECEIPT_SCRATCH="$scratch"
-  local -x RECEIPT_VERIFIER_STARTED="$started" RECEIPT_INVENTORY="$inventory"
-  local -x BASH_ENV="$tmp/receipt-io-env.sh"
-  if [ "$entry" = helper ]; then
-    OUT="$(bash "$helper" "$REPO" "$PR" "$HEAD_SHA" "$scratch/receipt.tsv" 2>&1)"
-    RC=$?
-    if [ -e "$started" ] && [ "$RC" -eq 3 ] && [ -z "$OUT" ]; then
-      pass "$scenario preserves verifier exit 3 with unwritable diagnostics"
-    else
-      fail "$scenario did not preserve verifier exit 3 with unwritable diagnostics (rc=$RC, output: $OUT)"
-    fi
-  else
-    run
-    if [ ! -e "$started" ]; then
-      fail "$scenario did not start the real verifier"
-    fi
-    expect "$scenario stays unevaluated when the verifier cannot write diagnostics" 1 \
-      "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA:"
-  fi
 }
 
+suite_diagnostics_helper() {
+setup_receipt_diagnostics
 for scenario in list fetch decode schema response-cleanup latest-list companion-missing \
   inventory-create inventory-write inventory-cleanup citation-fault citation-abnormal result-open result-write; do
   run_without_receipt_diagnostics "$scenario" helper
+done
+}
+
+suite_diagnostics_caller() {
+setup_receipt_diagnostics
+for scenario in list fetch decode schema response-cleanup latest-list companion-missing \
+  inventory-create inventory-write inventory-cleanup citation-fault citation-abnormal result-open result-write; do
   if [ "$scenario" != companion-missing ]; then
     run_without_receipt_diagnostics "$scenario" caller
   fi
 done
-
 # A pipe whose reader exited sends SIGPIPE instead of returning a write error.
 cat >"$tmp/diagnostic-pipe-env.sh" <<'DIAGNOSTIC_PIPE'
 if [ "${0##*/}" = independent-review-receipt.sh ]; then
@@ -1274,57 +1384,21 @@ for malformed in count repository pr head; do
   fi
 done
 
-# --- verifier contract -------------------------------------------------------------
-# Gate R trusts only the verifier's documented results: 0 with a well-formed result
-# line, 1 (refused), and 3 (a read failed). Anything else is an evaluation fault. The
-# author is null, as for a deleted account, so the shared-identity comparison cannot
-# stand in for a check on the result.
-run_with_verifier() { # verifier-body
-  rm -rf "$tmp/stubbed"; mkdir -p "$tmp/stubbed/ci-gate"
-  cp "$script" "$tmp/stubbed/assert-mergeable-head.sh"
-  printf '#!/usr/bin/env bash\n%s\n' "$1" >"$tmp/stubbed/ci-gate/independent-review-receipt.sh"
-  OUT="$(bash "$tmp/stubbed/assert-mergeable-head.sh" "$REPO" "$PR" 2>&1)"
-  RC=$?
 }
-reset_env
-PR_JSON_FIXTURE="$(jq -c '.author = null' <<<"$PR_JSON_FIXTURE")"
-run_with_verifier 'exit 0'
-expect "a verifier that passes without writing its result leaves Gate R unevaluated" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: could not read the verifier's result"
 
-reset_env
-PR_JSON_FIXTURE="$(jq -c '.author = null' <<<"$PR_JSON_FIXTURE")"
-# A digit prefix is not a review id: only an anchored match rejects it.
-run_with_verifier 'printf "%s\t%s\n" 82x independent-reviewer >"$4"'
-expect "a verifier result without a numeric review id leaves Gate R unevaluated" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: the verifier's result is malformed"
-
-reset_env
-PR_JSON_FIXTURE="$(jq -c '.author = null' <<<"$PR_JSON_FIXTURE")"
-run_with_verifier 'printf "%s\t\n" 82 >"$4"'
-expect "a verifier result without a reviewer leaves Gate R unevaluated" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: the verifier's result is malformed"
-
-reset_env
-run_with_verifier 'echo "::error::pull request number is malformed"; exit 2'
-expect "a verifier usage failure (exit 2) leaves Gate R unevaluated, not refused" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: its receipt verifier exited with unexpected status 2"
-
-reset_env
-run_with_verifier 'kill -TERM $$'
-expect "a verifier killed by a signal leaves Gate R unevaluated, not refused" 1 \
-  "Gate R cannot evaluate $REPO#$PR head $HEAD_SHA: its receipt verifier exited with unexpected status 143"
-
-# --- verifier unavailable ------------------------------------------------------------
-# Gate R runs the verifier beside this script in the canonical checkout. A copy of the
-# script without it cannot evaluate the receipt: that is exit 1, not a receipt refusal.
-reset_env
-mkdir -p "$tmp/standalone"
-cp "$script" "$tmp/standalone/assert-mergeable-head.sh"
-OUT="$(bash "$tmp/standalone/assert-mergeable-head.sh" "$REPO" "$PR" 2>&1)"
-RC=$?
-expect "a script copied without its receipt verifier cannot evaluate Gate R" 1 \
-  "Gate R cannot evaluate $REPO#$PR: its receipt verifier $tmp/standalone/ci-gate/independent-review-receipt.sh is missing; run the assertion from a canonical verJSON/.github checkout"
+case "$suite" in
+  receipt/core) suite_receipt_core ;;
+  citation/refetch) suite_citation_refetch ;;
+  citation/archive) suite_citation_archive ;;
+  archive/lane) suite_archive_lane ;;
+  receipt/refetch) suite_receipt_refetch ;;
+  companion/io) suite_companion_io ;;
+  diagnostics/helper) suite_diagnostics_helper ;;
+  diagnostics/caller) suite_diagnostics_caller ;;
+esac
 
 [ "$fails" -eq 0 ] || { printf '%s failure(s)\n' "$fails"; exit 1; }
+precision=rounded
+[ "$(jq -n '9007199254740993')" != 9007199254740993 ] || precision=exact
+python3 "$here/assert-mergeable-head.review-receipt-shards.test.py" --check-suite "$suite" "$tmp/case-labels" "$precision" || exit 1
 printf 'all Gate R cases passed\n'

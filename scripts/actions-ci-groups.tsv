@@ -317,7 +317,15 @@ merge-gate	@budget=120 bash scripts/assert-mergeable-head.test.sh
 merge-gate	bash scripts/assert-mergeable-head.large-payload.test.sh
 merge-gate	bash scripts/assert-mergeable-head.concurrency-family.test.sh
 merge-gate	bash scripts/assert-mergeable-head.required-workflow.test.sh
-merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite receipt/core
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite citation/refetch
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite citation/archive
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite archive/lane
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite receipt/refetch
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite companion/io
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite diagnostics/helper
+merge-gate	bash scripts/assert-mergeable-head.review-receipt.test.sh --suite diagnostics/caller
+merge-gate	python3 scripts/assert-mergeable-head.review-receipt-shards.test.py
 merge-gate	bash scripts/assert-mergeable-head.merge-admission.test.sh
 merge-gate	bash scripts/ci-gate/merge-admission.test.sh
 merge-gate	bash scripts/ci-gate/no-owner-admin-merge.test.sh
