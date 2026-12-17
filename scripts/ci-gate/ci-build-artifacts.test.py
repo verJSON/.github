@@ -2652,10 +2652,13 @@ class RoleAuthorizationTests(unittest.TestCase):
                 ), self.assertRaisesRegex(artifacts.IntegrityError, "lacks trusted policy selection"):
                     artifacts._authorize_role_from_environment()
 
-            runtime_scope = artifacts._runtime_input_environment_name("scope")
-            with patch.dict(os.environ, {**base, runtime_scope: json.dumps("@attacker")}, clear=True):
-                with self.assertRaisesRegex(artifacts.IntegrityError, "effective workflow inputs differ"):
-                    artifacts._authorize_role_from_environment()
+            for input_name, tampered_value in (("scope", "@attacker"), ("build-test-timeout-minutes", 75)):
+                runtime_input = artifacts._runtime_input_environment_name(input_name)
+                with self.subTest(input_name=input_name), patch.dict(
+                    os.environ, {**base, runtime_input: json.dumps(tampered_value)}, clear=True
+                ):
+                    with self.assertRaisesRegex(artifacts.IntegrityError, "effective workflow inputs differ"):
+                        artifacts._authorize_role_from_environment()
 
             forged_plan = json.loads(json.dumps(plan))
             forged_plan["levels"][0]["inputs"]["scope"] = "@attacker"
