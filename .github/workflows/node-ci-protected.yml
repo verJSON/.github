@@ -2466,13 +2466,6 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - name: Validate build-test timeout override
-        env:
-          BUILD_TEST_TIMEOUT: ${{ toJSON(inputs.build-test-timeout-minutes) }}
-        run: |
-          if ! [[ "$BUILD_TEST_TIMEOUT" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((BUILD_TEST_TIMEOUT > 360)); then
-            echo '::error::build-test-timeout-minutes must be an integer from 0 to 360' >&2; exit 1;
-          fi
       - name: Report deferred CI
         # ADR 0156: the title makes the deferral legible to
         # scripts/assert-no-deferred-checks.sh via the check run's own
@@ -2501,6 +2494,14 @@ jobs:
         run: |
           echo "::error::secretless build prerequisites did not succeed (eligibility=${ELIGIBILITY_RESULT}, acquisition=${ACQUISITION_RESULT}); inspect both job results before retrying." >&2
           exit 1
+      - name: Validate build-test timeout override
+        if: needs.eligibility.outputs.should-run != 'false'
+        env:
+          BUILD_TEST_TIMEOUT: ${{ toJSON(inputs.build-test-timeout-minutes) }}
+        run: |
+          if ! [[ "$BUILD_TEST_TIMEOUT" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((BUILD_TEST_TIMEOUT > 360)); then
+            echo '::error::build-test-timeout-minutes must be an integer from 0 to 360' >&2; exit 1;
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: needs.eligibility.outputs.should-run != 'false'
         with:

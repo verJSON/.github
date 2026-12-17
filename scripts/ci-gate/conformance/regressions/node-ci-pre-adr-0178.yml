@@ -690,10 +690,6 @@ jobs:
     permissions:
       contents: read
     steps:
-    - name: Validate build-test timeout override
-      env:
-        BUILD_TEST_TIMEOUT: ${{ toJSON(inputs.build-test-timeout-minutes) }}
-      run: "if ! [[ \"$BUILD_TEST_TIMEOUT\" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((BUILD_TEST_TIMEOUT > 360)); then\n  echo '::error::build-test-timeout-minutes must be an integer from 0 to 360' >&2; exit 1;\nfi\n"
     - name: Report deferred CI
       if: needs.eligibility.outputs.should-run == 'false'
       run: echo "::notice title=CI deferred::CI is deferred until renovate/stability-days clears and Renovate rebases."
@@ -714,6 +710,11 @@ jobs:
         exit 1
 
         '
+    - name: Validate build-test timeout override
+      if: needs.eligibility.outputs.should-run != 'false'
+      env:
+        BUILD_TEST_TIMEOUT: ${{ toJSON(inputs.build-test-timeout-minutes) }}
+      run: "if ! [[ \"$BUILD_TEST_TIMEOUT\" =~ ^(0|[1-9][0-9]{0,2})$ ]] || ((BUILD_TEST_TIMEOUT > 360)); then\n  echo '::error::build-test-timeout-minutes must be an integer from 0 to 360' >&2; exit 1;\nfi\n"
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       if: needs.eligibility.outputs.should-run != 'false'
       with:
