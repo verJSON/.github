@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0509](0509-editor-602-toolbar-contextmenu-drag-arb/README.md) | 2026-12-17 | Archive the verjson-editor toolbar context menu during a drag board (verjson-editor#602) |
 | [0508](0508-editor-599-keystroke-replay-arb/README.md) | 2026-12-17 | Archive the verjson-editor keystroke replay diagnostics board (verjson-editor#599) |
 | [0507](0507-editor-596-keystroke-fast-paths-arb/README.md) | 2026-12-17 | Archive the verjson-editor keystroke fast paths board (verjson-editor#596) |
 | [0506](0506-editor-593-pdf-hanging-spaces-empty-cells-arb/README.md) | 2026-12-17 | Archive the verjson-editor PDF hanging spaces and empty cells board (verjson-editor#593) |
