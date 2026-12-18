@@ -224,6 +224,7 @@ exit 0
                 "contents": "read",
                 "issues": "read",
                 "pull-requests": "read",
+                "statuses": "read",
             },
         )
 
