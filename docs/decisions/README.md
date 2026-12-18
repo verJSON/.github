@@ -13,6 +13,7 @@ Reverse-chronological index of org-level decisions.
 | # | Date | Decision |
 |---|------|----------|
 | [0505](0505-ai-1016-pdf-paint-input-guards-arb/README.md) | 2026-12-18 | Archive the PDF paint input guards board (verjson-ai#1016) |
+| [0504](0504-editor-590-selection-toolbar-follow-ups-arb/README.md) | 2026-12-17 | Archive the verjson-editor selection toolbar follow-ups board (verjson-editor#590) |
 | [0503](0503-editor-589-fidelity-path-budget-arb/README.md) | 2026-12-17 | Archive the verjson-editor DOCX fidelity path budget board (verjson-editor#589) |
 | [0502](0502-ai-1012-graph-withdrawal-lock-arb/README.md) | 2026-12-17 | Archive the graph withdrawal lock board (verjson-ai#1012) |
 | [0501](0501-editor-588-renovate-batch-4-arb/README.md) | 2026-12-17 | Archive the fourth verjson-editor Renovate batch board (verjson-editor#588) |
