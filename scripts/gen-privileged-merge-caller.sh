@@ -105,6 +105,7 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  statuses: read
 
 jobs:
   retry:
@@ -190,6 +191,7 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  statuses: read
 
 # Deliberately distinct from the canonical workflow's concurrency group.
 concurrency:
