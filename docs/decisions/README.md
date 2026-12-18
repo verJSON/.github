@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0504](0504-editor-590-selection-toolbar-follow-ups-arb/README.md) | 2026-12-17 | Archive the verjson-editor selection toolbar follow-ups board (verjson-editor#590) |
 | [0501](0501-editor-588-renovate-batch-4-arb/README.md) | 2026-12-17 | Archive the fourth verjson-editor Renovate batch board (verjson-editor#588) |
 | [0500](0500-ai-1009-typescript-eslint-8-76-arb/README.md) | 2026-12-17 | Archive the typescript-eslint 8.76 range board (verjson-ai#1009) |
 | [0499](0499-ai-1013-dev-glob-minimatch-advisories-arb/README.md) | 2026-12-17 | Archive the dev glob and minimatch advisories board (verjson-ai#1013) |
