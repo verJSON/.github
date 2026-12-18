@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0510](0510-toquorum-1058-editor-1-1-1-arb/README.md) | 2026-12-17 | Archive the toquorum @verjson/editor 1.1.1 bump board (toquorum#1058) |
 | [0509](0509-editor-602-toolbar-contextmenu-drag-arb/README.md) | 2026-12-17 | Archive the verjson-editor toolbar context menu during a drag board (verjson-editor#602) |
 | [0508](0508-editor-599-keystroke-replay-arb/README.md) | 2026-12-17 | Archive the verjson-editor keystroke replay diagnostics board (verjson-editor#599) |
 | [0507](0507-editor-596-keystroke-fast-paths-arb/README.md) | 2026-12-17 | Archive the verjson-editor keystroke fast paths board (verjson-editor#596) |
