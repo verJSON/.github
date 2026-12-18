@@ -20,6 +20,11 @@
 # and adds NEXT fragments passes without a citation, with a ::notice:: naming the lane,
 # once each added record parses as a cited archive would. Any other pull request falls
 # back to the citation requirement; an unreadable file list or record exits 3.
+#
+# Evidence (ADR 0514): when ARB_CITATION_EVIDENCE names a file, a pass also writes one
+# JSON object there saying which path admitted the head: {"lane":"archive-only"} or the
+# verified citation with its archived slate. It is output only; nothing reads it here,
+# and no input changes what this script accepts.
 set -euo pipefail
 
 [ "$#" -eq 5 ] || {
@@ -114,8 +119,8 @@ sys.stdout.buffer.write(data)
 
 # Encoding (ADR 0271): UTF-8 bytes of the single-line JSON object inside the first
 # ```canonical-slate-json fence, with one trailing newline removed if present.
-# Schema: JSON object whose string run_id is non-empty. Prints "<digest>\t<run_id>",
-# or the specific reason and returns 1.
+# Schema: JSON object whose string run_id is non-empty. Prints
+# "<digest>\t<run_id>\t<fence body>", or the specific reason and returns 1.
 parse_slate_fence() { # record-text
   local err_file out err
   err_file="$(mktemp)"
@@ -154,7 +159,7 @@ if not isinstance(archived_run, str) or not archived_run:
     sys.stderr.write("canonical-slate-json fence is missing string run_id\n")
     sys.exit(1)
 digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-sys.stdout.write(f"{digest}\t{archived_run}\n")
+sys.stdout.write(f"{digest}\t{archived_run}\t{body}\n")
 ' <<<"$1" 2>"$err_file")" || {
     # Read the whole stderr file, then take the first line — do not pipe into
     # head (pipefail-sigpipe / #1430).
@@ -292,6 +297,11 @@ archive_only_lane() {
   done <<<"$records"
 }
 
+write_evidence() { # json
+  [ -n "${ARB_CITATION_EVIDENCE:-}" ] || return 0
+  printf '%s\n' "$1" >"$ARB_CITATION_EVIDENCE"
+}
+
 # Fall back to the citation requirement when the lane does not apply, keeping its reason.
 lane_reason=""
 target_repo_cf="$(printf '%s' "$TARGET_REPO" | tr '[:upper:]' '[:lower:]')"
@@ -301,6 +311,7 @@ if [ "$target_repo_cf" = "verjson/.github" ]; then
   case "$lane_status" in
     0)
       echo "::notice::archive-only admission lane: $TARGET_REPO#$PR_NUMBER head $EXPECTED_HEAD_SHA only archives ARB chair records; no arb-consensus citation is required (ADR 0309)"
+      write_evidence '{"lane":"archive-only"}'
       exit 0
       ;;
     1) ;;
@@ -350,7 +361,7 @@ slate_verify_out="$(parse_slate_fence "$archive_text")" || {
   echo "::error::$slate_verify_out"
   exit 1
 }
-IFS=$'\t' read -r computed_digest archived_run_id <<<"$slate_verify_out"
+IFS=$'\t' read -r computed_digest archived_run_id slate_body <<<"$slate_verify_out"
 [[ "$computed_digest" =~ ^[0-9a-f]{64}$ ]] \
   || { echo "::error::arb-consensus archive slate digest computation failed"; exit 1; }
 [ "$archived_run_id" = "$run_id" ] \
@@ -375,5 +386,11 @@ jq -e --argjson id "$citation_id" --arg head "$EXPECTED_HEAD_SHA" \
     echo "::error::arb-consensus citation review $citation_id is edited, withdrawn, dismissed, or not approving"
     exit 1
   }
+
+write_evidence "$(jq -nc --argjson review "$citation_id" --arg run "$run_id" \
+  --arg digest "$slate_digest" --arg repo "$archive_repo" --arg sha "$archive_sha" \
+  --arg path "$archive_path" --argjson slate "$slate_body" '
+    {lane: "cited", citation_review_id: $review, run_id: $run, slate_digest: $digest,
+     archive_repo: $repo, archive_sha: $sha, archive_path: $path, slate: $slate}')"
 
 printf '%s\t%s\t%s\t%s\n' "$citation_id" "$citation_login" "$run_id" "$slate_digest"

@@ -1,0 +1,136 @@
+name: ARB-gated merge sweep
+
+# Finds pull requests that ask for the ARB-gated merge (ADR 0514) and dispatches
+# arb-merge-gate.yml once for each. It decides nothing: the dispatched run evaluates every
+# gate itself. The sweep reads under a read-only merge-gate token; the dispatch job holds
+# `actions: write` and nothing else (ADR 0037).
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      merge_gate_environment:
+        description: Main-only environment containing the merge-gate App private key
+        required: true
+        type: string
+        default: merge-gate-app
+
+permissions: {}
+
+concurrency:
+  group: arb-merge-gate-sweep
+  cancel-in-progress: false
+
+jobs:
+  app-key-policy:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/app-key-environment.yml
+    with:
+      role: merge-gate
+      environment: ${{ inputs.merge_gate_environment || 'merge-gate-app' }}
+
+  sweep:
+    needs: app-key-policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ${{ inputs.merge_gate_environment || 'merge-gate-app' }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .gate-trust-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    outputs:
+      candidates: ${{ steps.plan.outputs.candidates }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - name: Check out the canonical merge-gate configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Verjson/.github
+          ref: ${{ job.workflow_sha }}
+          path: .gate-trust-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          sparse-checkout: |
+            config/arb-merge-gate.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Name the served repositories
+        id: served
+        run: |
+          set -euo pipefail
+          names="$(jq -er '[.repositories[].name | split("/")[1]] | join(",")' config/arb-merge-gate.json)"
+          echo "names=$names" >>"$GITHUB_OUTPUT"
+      - name: Validate GitHub App client ID
+        id: generated_app_client_id_arb-merge-gate-sweep_sweep_1
+        shell: bash
+        env:
+          APP_CLIENT_ID: "${{ vars.MERGE_GATE_CLIENT_ID }}"
+          LC_ALL: C
+        run: |
+          # Generated from scripts/app_client_id_contract.py.
+          set -euo pipefail
+          if [[ ! "$APP_CLIENT_ID" =~ ^Iv[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.]{8,126}$ ]]; then
+            printf '%s\n' '::error::GitHub App client ID is not accepted by the configured App policy' >&2
+            exit 1
+          fi
+      - name: Mint a read-only merge-gate token
+        id: read-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ vars.MERGE_GATE_CLIENT_ID }}
+          private-key: ${{ secrets.MERGE_GATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.served.outputs.names }}
+          permission-pull-requests: read
+      - name: List the labelled candidates
+        id: plan
+        env:
+          GH_TOKEN: ${{ steps.read-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          config=config/arb-merge-gate.json
+          label="$(jq -er '.request_label' "$config")"
+          max="$(jq -er '.max_candidates_per_sweep' "$config")"
+          candidates='[]'
+          for repo in $(jq -r '.repositories[].name' "$config"); do
+            # One read per repository (ADR 0514's rate budget): open, ready, labelled.
+            found="$(gh api "repos/$repo/pulls?state=open&per_page=100" | jq -c --arg repo "$repo" --arg label "$label" '
+                [.[] | select(.draft == false and ([.labels[].name] | index($label)) != null)
+                 | {repository: $repo, pr: (.number | tostring), head: .head.sha}]')" \
+              || { echo "::warning::could not list the pull requests of $repo"; continue; }
+            candidates="$(jq -c --argjson more "$found" '. + $more' <<<"$candidates")"
+          done
+          # Runs for one repository queue behind each other and GitHub keeps only the newest
+          # pending one, so dispatch the oldest candidate per repository; the next sweep
+          # takes the next.
+          candidates="$(jq -c --argjson max "$max" '[group_by(.repository)[] | min_by(.pr | tonumber)] | .[:$max]' <<<"$candidates")"
+          printf 'candidates=%s\ncount=%s\n' "$candidates" "$(jq length <<<"$candidates")" >>"$GITHUB_OUTPUT"
+      - name: Remove the isolated checkout
+        if: ${{ always() }}
+        working-directory: ${{ github.workspace }}
+        run: rm -rf ".gate-trust-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}"
+
+  dispatch:
+    needs: sweep
+    if: ${{ needs.sweep.outputs.count != '' && needs.sweep.outputs.count != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch one evaluation per candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATES: ${{ needs.sweep.outputs.candidates }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          jq -c '.[]' <<<"$CANDIDATES" | while read -r candidate; do
+            repo="$(jq -r '.repository' <<<"$candidate")"
+            pr="$(jq -r '.pr' <<<"$candidate")"
+            head="$(jq -r '.head' <<<"$candidate")"
+            gh workflow run arb-merge-gate.yml --repo "$REPOSITORY" --ref main \
+              -f repository="$repo" -f pr_number="$pr" -f expected_head_sha="$head" \
+              || echo "::warning::could not dispatch $repo#$pr"
+          done

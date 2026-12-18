@@ -1,0 +1,245 @@
+name: ARB-gated merge
+
+# The ARB-gated merge App (ADR 0514, verJSON/verjson-access#90). It squash-merges a pull
+# request at its exact head only when scripts/ci-gate/arb-merge-gate.sh admits it: every
+# required check green, a valid ADR 0202 receipt with its ADR 0271 citation (or the ADR
+# 0309 archive-only lane), an archived slate that binds the exact head and is reachable
+# from main, no Tier C path, and a repository and lane config/arb-merge-gate.json allows.
+#
+# The App is NOT a ruleset bypass actor, so it can merge only what the rulesets already
+# admit, and it has no `workflows` permission, so GitHub refuses it any pull request that
+# changes a workflow. Its key lives only in this repository's main-only `merge-gate-app`
+# environment; no Lightkeeper-reachable store holds it. A dispatch or the request label
+# only asks for an evaluation: whoever sends it, the gates decide.
+#
+# One run evaluates one pull request. It reads under a read-only installation token and
+# mints the merge token, scoped to the one target repository, only after the decision
+# admits the head (the ADR 0120 split). arb-merge-gate-sweep.yml dispatches labelled
+# candidates; runs for one repository never overlap, so archive merges serialise.
+on:
+  workflow_dispatch:
+    inputs:
+      merge_gate_environment:
+        description: Main-only environment containing the merge-gate App private key
+        required: true
+        type: string
+        default: merge-gate-app
+      repository:
+        description: The pull request's repository, owner/name
+        required: true
+        type: string
+      pr_number:
+        description: The pull request number
+        required: true
+        type: string
+      expected_head_sha:
+        description: The exact 40-hex head to merge
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: arb-merge-gate-${{ inputs.repository }}
+  cancel-in-progress: false
+
+jobs:
+  app-key-policy:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/app-key-environment.yml
+    with:
+      role: merge-gate
+      environment: ${{ inputs.merge_gate_environment || 'merge-gate-app' }}
+
+  merge:
+    needs: app-key-policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: ${{ inputs.merge_gate_environment || 'merge-gate-app' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse a symlink at the .gate-trust checkout path
+        run: |
+          if [ -L .gate-trust ]; then echo "::error::.gate-trust is a symlink; actions/checkout would empty its target"; exit 1; fi
+      - name: Check out the canonical merge gate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Verjson/.github
+          ref: ${{ job.workflow_sha }}
+          path: .gate-trust
+          sparse-checkout: |
+            config/arb-merge-gate.json
+            scripts/assert-mergeable-head.sh
+            scripts/ci-gate/arb-consensus-citation.sh
+            scripts/ci-gate/arb-merge-gate.sh
+            scripts/ci-gate/independent-review-receipt.sh
+            scripts/gen-adr-index.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Resolve the target repository
+        id: target
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          # Inputs are untrusted text: validate them before they name anything.
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,14}$ ]] || { echo "::error::pr_number input is malformed"; exit 1; }
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::expected_head_sha input is malformed"; exit 1; }
+          jq -e --arg r "$REPOSITORY" 'any(.repositories[]; .name == $r)' .gate-trust/config/arb-merge-gate.json >/dev/null \
+            || { echo "::error::$REPOSITORY is not a repository the merge-gate App serves"; exit 1; }
+          [[ "$REPOSITORY" =~ ^[A-Za-z0-9._-]+/([A-Za-z0-9._-]+)$ ]] || { echo "::error::repository is malformed"; exit 1; }
+          name="${BASH_REMATCH[1]}"
+          # The decision reads the archive in verJSON/.github as well as the target.
+          names="$name"; [ "$name" = .github ] || names="$name,.github"
+          printf 'name=%s\nread_names=%s\n' "$name" "$names" >>"$GITHUB_OUTPUT"
+      - name: Validate GitHub App client ID
+        id: generated_app_client_id_arb-merge-gate_merge_1
+        shell: bash
+        env:
+          APP_CLIENT_ID: "${{ vars.MERGE_GATE_CLIENT_ID }}"
+          LC_ALL: C
+        run: |
+          # Generated from scripts/app_client_id_contract.py.
+          set -euo pipefail
+          if [[ ! "$APP_CLIENT_ID" =~ ^Iv[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.]{8,126}$ ]]; then
+            printf '%s\n' '::error::GitHub App client ID is not accepted by the configured App policy' >&2
+            exit 1
+          fi
+      - name: Mint a read-only merge-gate token
+        id: read-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ vars.MERGE_GATE_CLIENT_ID }}
+          private-key: ${{ secrets.MERGE_GATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.target.outputs.read_names }}
+          permission-actions: read
+          permission-checks: read
+          permission-contents: read
+          permission-pull-requests: read
+          permission-statuses: read
+      - name: Decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ steps.read-token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -uo pipefail
+          # Budget the installation's own rate limit (ADR 0514): stop rather than starve.
+          floor="$(jq -er '.min_rate_limit_remaining' .gate-trust/config/arb-merge-gate.json)"
+          remaining="$(gh api rate_limit --jq '.resources.core.remaining')" || { echo "::error::could not read the rate limit"; exit 1; }
+          if [ "$remaining" -lt "$floor" ]; then
+            echo "::warning::$remaining requests left, below the floor of $floor; the next sweep retries"
+            echo "admitted=false" >>"$GITHUB_OUTPUT"; exit 0
+          fi
+          status=0
+          bash .gate-trust/scripts/ci-gate/arb-merge-gate.sh "$REPOSITORY" "$PR_NUMBER" "$HEAD_SHA" "$RUNNER_TEMP/decision" || status=$?
+          case "$status" in
+            0)
+              IFS=$'\t' read -r lane detail <"$RUNNER_TEMP/decision"
+              mergeable="$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.mergeable')" || { echo "::error::could not read mergeability"; exit 1; }
+              printf 'admitted=true\nlane=%s\nmergeable=%s\n' "$lane" "$mergeable" >>"$GITHUB_OUTPUT"
+              echo "Admitted $REPOSITORY#$PR_NUMBER at $HEAD_SHA on the $lane lane ($detail)." >>"$GITHUB_STEP_SUMMARY" ;;
+            1)
+              # A refusal is the normal answer for a head that is not ready; it is not a fault.
+              echo "admitted=false" >>"$GITHUB_OUTPUT"
+              echo "Refused $REPOSITORY#$PR_NUMBER at $HEAD_SHA; the log names the gate." >>"$GITHUB_STEP_SUMMARY" ;;
+            *) exit 1 ;;
+          esac
+      - name: Validate GitHub App client ID
+        id: generated_app_client_id_arb-merge-gate_merge_2
+        if: "${{ steps.decide.outputs.admitted == 'true' && (steps.decide.outputs.mergeable == 'true' || (steps.decide.outputs.lane == 'archive-only' && steps.decide.outputs.mergeable == 'false')) }}"
+        shell: bash
+        env:
+          APP_CLIENT_ID: "${{ vars.MERGE_GATE_CLIENT_ID }}"
+          LC_ALL: C
+        run: |
+          # Generated from scripts/app_client_id_contract.py.
+          set -euo pipefail
+          if [[ ! "$APP_CLIENT_ID" =~ ^Iv[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.]{8,126}$ ]]; then
+            printf '%s\n' '::error::GitHub App client ID is not accepted by the configured App policy' >&2
+            exit 1
+          fi
+      - name: Mint the merge token for the target repository
+        id: write-token
+        if: ${{ steps.decide.outputs.admitted == 'true' && (steps.decide.outputs.mergeable == 'true' || (steps.decide.outputs.lane == 'archive-only' && steps.decide.outputs.mergeable == 'false')) }}
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ vars.MERGE_GATE_CLIENT_ID }}
+          private-key: ${{ secrets.MERGE_GATE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.target.outputs.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Squash-merge at the exact head
+        if: ${{ steps.write-token.outcome == 'success' && steps.decide.outputs.mergeable == 'true' }}
+        env:
+          READ_TOKEN: ${{ steps.read-token.outputs.token }}
+          MERGE_TOKEN: ${{ steps.write-token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          # Last read before the mutation: a hold, draft or push since the decision stops it
+          # (ADR 0202's terminal re-read). --match-head-commit closes the remaining race.
+          verdict="$(GH_TOKEN="$READ_TOKEN" gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" | jq -r --arg head "$HEAD_SHA" '
+              def norm: ascii_downcase | gsub("[^a-z0-9]"; "");
+              if .state != "open" or .draft != false then "is not an open ready pull request"
+              elif .head.sha != $head then "moved to \(.head.sha)"
+              elif ([.labels[].name | norm] | any(. == "hold" or . == "donotmerge")) or (.title | norm | contains("donotmerge")) then "is held"
+              else "ok" end')"
+          [ "$verdict" = ok ] || { echo "::warning::$REPOSITORY#$PR_NUMBER $verdict since the decision; not merged"; exit 0; }
+          GH_TOKEN="$MERGE_TOKEN" gh pr merge "$PR_NUMBER" --repo "$REPOSITORY" --squash --match-head-commit "$HEAD_SHA"
+          merged="$(GH_TOKEN="$READ_TOKEN" gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.merged')"
+          [ "$merged" = true ] || { echo "::error::GitHub does not report $REPOSITORY#$PR_NUMBER merged"; exit 1; }
+          echo "Merged $REPOSITORY#$PR_NUMBER at $HEAD_SHA." >>"$GITHUB_STEP_SUMMARY"
+      - name: Refresh a conflicting archive's ADR index
+        # Two archives that land one after another both edit the generated index. Merge
+        # main into the archive branch, let the canonical generator rewrite the index, and
+        # push the merge commit as a fast-forward (never a force-push). The new head needs
+        # a new receipt, so this run does not merge it; a later sweep does.
+        if: ${{ steps.write-token.outcome == 'success' && steps.decide.outputs.lane == 'archive-only' && steps.decide.outputs.mergeable == 'false' }}
+        env:
+          READ_TOKEN: ${{ steps.read-token.outputs.token }}
+          MERGE_TOKEN: ${{ steps.write-token.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ inputs.expected_head_sha }}
+        run: |
+          set -euo pipefail
+          [ "$REPOSITORY" = verJSON/.github ] || { echo "::error::only verJSON/.github archives are refreshed"; exit 1; }
+          branch="$(GH_TOKEN="$READ_TOKEN" gh api "repos/$REPOSITORY/pulls/$PR_NUMBER" --jq '.head.ref')"
+          [[ "$branch" =~ ^[A-Za-z0-9._/-]+$ && "$branch" != main ]] || { echo "::error::head branch name is not refreshable"; exit 1; }
+          generator="$GITHUB_WORKSPACE/.gate-trust/scripts/gen-adr-index.sh"
+          work="$RUNNER_TEMP/refresh"
+          git init -q "$work"
+          cd "$work"
+          # The token reaches git through the environment only, never argv or disk.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$MERGE_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          git remote add origin "https://github.com/$REPOSITORY.git"
+          git fetch -q --no-tags --filter=blob:none origin \
+            "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/$branch:refs/remotes/origin/head"
+          [ "$(git rev-parse refs/remotes/origin/head)" = "$HEAD_SHA" ] || { echo "::warning::the branch moved; not refreshed"; exit 0; }
+          git checkout -q -B refresh refs/remotes/origin/head
+          git -c user.name="verjson-merge-gate[bot]" -c user.email="verjson-merge-gate[bot]@users.noreply.github.com" \
+            merge --no-ff --no-commit origin/main >/dev/null 2>&1 || true
+          conflicts="$(git diff --name-only --diff-filter=U)"
+          [ "$conflicts" = docs/decisions/README.md ] || { echo "::error::the archive conflicts outside the generated ADR index: ${conflicts//$'\n'/ }"; exit 1; }
+          git show origin/main:docs/decisions/README.md >docs/decisions/README.md
+          VERJSON_ADR_INDEX_ROOT="$work" bash "$generator"
+          VERJSON_ADR_INDEX_ROOT="$work" bash "$generator" --check
+          git add docs/decisions/README.md
+          git -c user.name="verjson-merge-gate[bot]" -c user.email="verjson-merge-gate[bot]@users.noreply.github.com" \
+            commit -q -m "chore(adr): merge main and regenerate the ADR index (ADR 0514)"
+          git push -q origin "refresh:refs/heads/$branch"
+          echo "Refreshed the ADR index of $REPOSITORY#$PR_NUMBER; the new head needs a new receipt." >>"$GITHUB_STEP_SUMMARY"

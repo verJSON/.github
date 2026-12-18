@@ -1,0 +1,40 @@
+{
+  "comment": "ADR 0514. The ARB-gated merge App merges only pull requests in these repositories, only through the lanes below, and never a pull request that touches a Tier C path. This file, the workflow and the gate scripts are Tier C themselves: the gate refuses every verJSON/.github pull request outside the archive-only lane, so a change here is always owner-merged.",
+  "request_label": "arb-merge-ready",
+  "repositories": [
+    {"name": "verJSON/.github", "lanes": ["archive-only"]},
+    {"name": "verJSON/toquorum", "lanes": ["cited"]},
+    {"name": "verJSON/verjson-ai", "lanes": ["cited"]},
+    {"name": "verJSON/verjson-cli", "lanes": ["cited"]},
+    {"name": "verJSON/verjson-consent", "lanes": ["cited"]},
+    {"name": "verJSON/verjson-editor", "lanes": ["cited"]},
+    {"name": "verJSON/verjson-observability", "lanes": ["cited"]}
+  ],
+  "admissible_slate_statuses": ["APPROVED", "ESCALATED_THEN_OWNER_APPROVED"],
+  "tier_c_path_patterns": [
+    "^\\.github/",
+    "(^|/)action\\.ya?ml$",
+    "(^|/)codeowners$",
+    "(^|/)\\.gitlab-ci\\.ya?ml$",
+    "ruleset",
+    "branch[-_]?protection",
+    "allowed[-_]signers",
+    "trusted[-_]signers",
+    "secret",
+    "(^|/)\\.env($|\\.)",
+    "(^|/)\\.sops\\.ya?ml$",
+    "infisical",
+    "(^|/)\\.npmrc$",
+    "access[-_]?control",
+    "(^|/)(iam|rbac)($|/|[-_.])",
+    "billing",
+    "(^|/)\\.releaserc",
+    "(^|/)release[-_.]config",
+    "(^|/)release-please",
+    "(^|/)\\.goreleaser",
+    "(^|/)\\.changeset/config\\.json$"
+  ],
+  "max_changed_files": 300,
+  "max_candidates_per_sweep": 6,
+  "min_rate_limit_remaining": 1500
+}

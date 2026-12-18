@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "::error::$1" >&2; exit 1; }
-          case "$ROLE" in release|merge|ai-review) ;; *) fail "App key role is not a canonical role" ;; esac
+          case "$ROLE" in release|merge|merge-gate|ai-review) ;; *) fail "App key role is not a canonical role" ;; esac
           [ "$ENVIRONMENT" = "$ROLE-app" ] || fail "App key environment is not the role's own environment"
           [ "$REF" = refs/heads/main ] || fail "App key job ref is not refs/heads/main"
           [ "$DEFAULT_BRANCH" = main ] || fail "repository default branch is not main"

@@ -29,6 +29,15 @@
       "reason": "AI review, review-merge authorization and gate rearm mint review tokens through the caller-selected main-only environment."
     },
     {
+      "role": "merge-gate",
+      "secret": "MERGE_GATE_APP_PRIVATE_KEY",
+      "environment": "merge-gate-app",
+      "input": "merge_gate_environment",
+      "confinement": "canonical",
+      "organization_copy": "absent",
+      "reason": "The ARB-gated merge App (ADR 0514) mints read and merge tokens only in this repository's main-only environment; no organization copy exists and none may be created."
+    },
+    {
       "role": "runner-deploy-code-review",
       "secret": "RUNNER_DEPLOY_CODE_REVIEW_APP_PRIVATE_KEY",
       "environment": "runner-deploy-code-review-publisher",

@@ -83,6 +83,7 @@ expected_literal_hosted_sites="$(printf '%s\n' \
  $'verjson-ci.yml:ci:    runs-on: ubuntu-24.04\nverjson-ci.yml:reject-profile:    runs-on: ubuntu-24.04\nverjson-ci.yml:reject-public-profile:    runs-on: ubuntu-24.04' \
   $'playwright-profile-hosted-acceptance.yml:hosted-profile-acceptance:    runs-on: ubuntu-24.04' \
   $'snapshot-release-policy.yml:check:    runs-on: ubuntu-24.04' \
+  $'arb-merge-gate.yml:merge:    runs-on: ubuntu-24.04\narb-merge-gate-sweep.yml:sweep:    runs-on: ubuntu-24.04\narb-merge-gate-sweep.yml:dispatch:    runs-on: ubuntu-24.04' \
   | sort)"
 
 validate_literal_hosted_inventory() {
@@ -247,6 +248,10 @@ literal_hosted="$(
 #  * `fleet-watchdog.yml` — polices the self-hosted fleet, so gating it on that
 #    fleet would leave it queued behind the jam it exists to clear. It runs only
 #    in this repository, which is public, so its minutes are free.
+#  * `arb-merge-gate.yml` and `arb-merge-gate-sweep.yml` (ADR 0514) — hold the
+#    merge-gate App key or its tokens, so, as for privileged-merge-conformance below,
+#    an exact fixed hosted selector keeps mutable variables and persistent workers from
+#    choosing where they run. They run only in this public repository.
 #  * `privileged-merge-conformance.yml` — holds the privileged audit token, so
 #    its exact fixed hosted selector prevents mutable variables or a persistent
 #    worker from choosing the token's execution environment (ADR 0089).
