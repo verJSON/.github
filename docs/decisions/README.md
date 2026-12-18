@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0506](0506-editor-593-pdf-hanging-spaces-empty-cells-arb/README.md) | 2026-12-17 | Archive the verjson-editor PDF hanging spaces and empty cells board (verjson-editor#593) |
 | [0505](0505-ai-1016-pdf-paint-input-guards-arb/README.md) | 2026-12-18 | Archive the PDF paint input guards board (verjson-ai#1016) |
 | [0504](0504-editor-590-selection-toolbar-follow-ups-arb/README.md) | 2026-12-17 | Archive the verjson-editor selection toolbar follow-ups board (verjson-editor#590) |
 | [0503](0503-editor-589-fidelity-path-budget-arb/README.md) | 2026-12-17 | Archive the verjson-editor DOCX fidelity path budget board (verjson-editor#589) |
