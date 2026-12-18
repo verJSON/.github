@@ -13,6 +13,7 @@ Reverse-chronological index of org-level decisions.
 | # | Date | Decision |
 |---|------|----------|
 | [0505](0505-ai-1016-pdf-paint-input-guards-arb/README.md) | 2026-12-18 | Archive the PDF paint input guards board (verjson-ai#1016) |
+| [0502](0502-ai-1012-graph-withdrawal-lock-arb/README.md) | 2026-12-17 | Archive the graph withdrawal lock board (verjson-ai#1012) |
 | [0501](0501-editor-588-renovate-batch-4-arb/README.md) | 2026-12-17 | Archive the fourth verjson-editor Renovate batch board (verjson-editor#588) |
 | [0500](0500-ai-1009-typescript-eslint-8-76-arb/README.md) | 2026-12-17 | Archive the typescript-eslint 8.76 range board (verjson-ai#1009) |
 | [0499](0499-ai-1013-dev-glob-minimatch-advisories-arb/README.md) | 2026-12-17 | Archive the dev glob and minimatch advisories board (verjson-ai#1013) |
