@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0513](0513-ai-1020-concurrent-withdrawals-arb/README.md) | 2026-12-18 | Archive the concurrent graph withdrawals board (verjson-ai#1020) |
 | [0512](0512-editor-604-pdf-code-hangs-note-refs-arb/README.md) | 2026-12-17 | Archive the verjson-editor PDF code-run hangs and note references board (verjson-editor#604) |
 | [0511](0511-ai-1018-pdf-actualtext-adr-0180-arb/README.md) | 2026-12-18 | Archive the ADR 0180 PDF ActualText decision board (verjson-ai#1018) |
 | [0510](0510-toquorum-1058-editor-1-1-1-arb/README.md) | 2026-12-17 | Archive the toquorum @verjson/editor 1.1.1 bump board (toquorum#1058) |
