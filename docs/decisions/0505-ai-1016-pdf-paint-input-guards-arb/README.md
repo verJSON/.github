@@ -1,4 +1,4 @@
-# 0504 — Archive the PDF paint input guards board (verjson-ai#1016)
+# 0505 — Archive the PDF paint input guards board (verjson-ai#1016)
 
 - **Date:** 2026-12-18
 - **Status:** Archived under [ADR 0309](../0309-standing-archive-only-admission-lane/README.md).
