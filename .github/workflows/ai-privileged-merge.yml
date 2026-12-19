@@ -209,6 +209,7 @@ jobs:
           path: .gate-trust
           sparse-checkout: |
             scripts/assert-mergeable-head.sh
+            scripts/ci-gate/terminal-rule-scope.sh
             scripts/ci-gate/closing-issue-visibility.py
             scripts/ci-gate/arb-consensus-citation.sh
             scripts/ci-gate/independent-review-receipt.sh
@@ -524,6 +525,7 @@ jobs:
         if: steps.authorize-merge.outputs.authorized == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ steps.authorize-merge.outputs.default_branch }}
         run: |
           set -euo pipefail
           # ADR 0202's receipt is defined once, in the immutable verifier, which the
@@ -533,7 +535,7 @@ jobs:
             "$TARGET_REPO" "$PR_NUMBER" "$EXPECTED_HEAD_SHA" "$receipt"
           IFS=$'\t' read -r review_id reviewer <"$receipt"
           echo "Independent review receipt $review_id for exact head $EXPECTED_HEAD_SHA was terminally revalidated for $reviewer."
-          # Non-bypass admission (ADR 0269 Decision 2, ADR 0249 amendment): the merge App
+          # Non-bypass admission (ADR 0269 Decision 2, ADR 0514): the merge App
           # bypasses rulesets, so it merges only a head for which the canonical assertion
           # prints true -- every required context and workflow passed, nothing else is
           # pending or red, nothing was deferred, and Gate R holds.
@@ -541,6 +543,9 @@ jobs:
             echo "::error::merge admission refused head $EXPECTED_HEAD_SHA; the App does not merge it"; exit 1;
           }
           [ "${admission##*$'\n'}" = true ] || { echo "::error::merge admission did not print true"; exit 1; }
+          # The assertion models only required_status_checks and workflows rules; refuse a
+          # base ref carrying any other rule kind the bypassing App would merge around.
+          bash .gate-trust/scripts/ci-gate/terminal-rule-scope.sh "$TARGET_REPO" "$DEFAULT_BRANCH"
           echo "authorized=true" >>"$GITHUB_OUTPUT"
 
       - name: Capture closing issue references

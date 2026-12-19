@@ -60,6 +60,10 @@ case "$args" in
   *"pr view "*"--json headRefOid,baseRefName"*)
     fields="${args#*--json }"; fields="${fields%% *}"
     jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $k | $asked | index($k)))' <<<"$PR_JSON_FIXTURE" ;;
+  # The citation verifier requires the archive commit to be reachable from main (#2283).
+  *"/compare/"*"...main"*)
+    [ "${FAIL_COMPARE:-0}" -eq 0 ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+    printf '%s\n' "${COMPARE_STATUS:-ahead}" ;;
   *"/rules/branches/"*) printf '%s\n' "$RULES_FIXTURE" ;;
   *"/rulesets/"*) printf '%s\n' "$RULESET_FIXTURE" ;;
   *"/check-runs?per_page"*) printf '%s\n' "$CHECK_RUNS_FIXTURE" ;;
@@ -157,7 +161,7 @@ reset_env() { # [target-repo]
   REPO="${1:-$DEFAULT_REPO}"
   : >"$CALLS"
   printf '0\n' >"$REVIEW_LIST_CALLS"
-  unset LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
+  unset COMPARE_STATUS FAIL_COMPARE LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
   export REVIEWER_ROLE=maintain
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"},\"author\":{\"login\":\"delivery-author\"}}"
   export RULES_FIXTURE="[$status_rule,$arm_rule]"
@@ -286,6 +290,39 @@ if [ "$RC" -eq 0 ] && [ "$OUT" = true ]; then
 else
   fail "an intervening privileged junk COMMENT does not hide a lower-id arb-consensus citation (rc=$RC, output: $OUT)"
 fi
+
+# The archive commit must be reachable from main (#2283): a self-consistent record on a
+# branch commit approves nothing, and an unreadable comparison is unanswered.
+reset_env
+COMPARE_STATUS=diverged
+export COMPARE_STATUS
+run
+expect "a citation whose archive commit is only on a branch fails Gate R" 6 \
+  "is not reachable from $ARB_ARCHIVE_REPO main (diverged)"
+unset COMPARE_STATUS
+reset_env
+FAIL_COMPARE=1
+export FAIL_COMPARE
+run
+expect "an unreadable archive reachability comparison leaves Gate R unevaluated" 1 \
+  "could not compare arb-consensus archive"
+unset FAIL_COMPARE
+
+# The archived slate must record an approving board outcome.
+reset_env
+rejected_json="$(jq -nc --arg run "$ARB_RUN" '{issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"CHANGES_REQUESTED"}')"
+rejected_slate="$(printf '%s' "$rejected_json" | sha256sum | awk '{print $1}')"
+rejected_archive="# chair"$'\n'"\`\`\`canonical-slate-json"$'\n'"$rejected_json"$'\n'"\`\`\`"$'\n'
+ARCHIVE_B64="$(printf '%s' "$rejected_archive" | base64 -w0)"
+export ARCHIVE_B64
+rejected_citation="$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User "<!-- arb-consensus:v1 run:$ARB_RUN slate:$rejected_slate archive:$ARB_ARCHIVE_REPO@$ARB_ARCHIVE_SHA:$ARB_ARCHIVE_PATH -->")"
+REVIEWS_FIXTURE="[$rejected_citation,$receipt]"
+export REVIEWS_FIXTURE
+run
+expect "a citation whose archived slate does not record an approving outcome fails Gate R" 6 \
+  "slate status CHANGES_REQUESTED is not an approving board outcome"
+ARCHIVE_B64="$(printf '%s' "$ARCHIVE_TEXT" | base64 -w0 2>/dev/null || printf '%s' "$ARCHIVE_TEXT" | base64)"
+export ARCHIVE_B64
 
 # Archive Contents outage is unanswered (exit 3 → Gate R unevaluated), not a soft pass.
 reset_env

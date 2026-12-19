@@ -1580,7 +1580,7 @@ jobs:
               ("e7db320ec8c63d36678623849f53b9fd88b1b0cb", "lifecycle"),
           )
           # The statuses epoch grants `statuses: read`, which the terminal merge admission
-          # assertion reads (ADR 0249 amendment 2026-12-18).
+          # assertion reads (ADR 0514).
           PRIVILEGED_TEMPLATE_EPOCHS = (
               ("b83a131a644eaf6d352e121645527e5b4b5bc358", "statuses"),
               ("0bc98a81b6f42744d23ec1cc9af8e7053d324bf8", "base"),

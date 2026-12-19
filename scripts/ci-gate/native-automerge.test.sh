@@ -47,12 +47,19 @@ printf '8001\n' >"$ARM_RECEIPT_ARTIFACT_ID_FILE"
 exit "${VERIFY_RC:-0}"
 SH
 chmod 0644 "$tmp/run/.gate-trust/scripts/ci-gate/verify-arm-receipt.sh"
+# Stand-in for the rule-kind scope check (terminal-rule-scope.test.sh exercises it).
+cat >"$tmp/run/.gate-trust/scripts/ci-gate/terminal-rule-scope.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'terminal-rule-scope %s\n' "$*" >>"$CALLS"
+[ "${RULE_SCOPE_RC:-0}" -eq 0 ] || echo "::error::rule kinds the merge admission assertion does not evaluate"
+exit "${RULE_SCOPE_RC:-0}"
+SH
 # Stand-in for the merge admission assertion, which its own suites exercise; the
-# promotion must refuse unless it prints true (ADR 0249 amendment, ADR 0269).
+# promotion must refuse unless it prints true (ADR 0514, ADR 0269).
 cat >"$tmp/run/.gate-trust/scripts/assert-mergeable-head.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'assert-mergeable-head %s\n' "$*" >>"$CALLS"
-[ "${ADMISSION_RC:-0}" -ne 0 ] || echo "${ADMISSION_OUT:-true}"
+[ "${ADMISSION_RC:-0}" -ne 0 ] || printf '%s\n' "${ADMISSION_OUT:-true}"
 exit "${ADMISSION_RC:-0}"
 SH
 cp "$root/scripts/ci-gate/review-policy-envelope.py" "$tmp/run/.gate-trust/scripts/ci-gate/review-policy-envelope.py"
@@ -75,6 +82,8 @@ case "$*" in
   *"actions/runs/7002"*) cat "$CI_RUN_FILE" ;;
   *"contents/.github/workflows/actions-ci.yml?ref=$EXPECTED_HEAD_SHA"*) printf '%s\n' "$WORKFLOW_BLOB_HEAD" ;;
   *"contents/.github/workflows/actions-ci.yml?ref=main"*) printf '%s\n' "$WORKFLOW_BLOB_TRUSTED" ;;
+  # The citation verifier requires the archive commit to be reachable from main (#2283).
+  *"repos/verJSON/.github/compare/"*"...main --jq .status"*) printf '%s\n' "${ARCHIVE_REACH:-ahead}" ;;
   *"repos/"*"/contents/"*)
     # ARB chair/ledger archive for Gate R citation verification (#2184).
     # Like GitHub, the file answers with its own type and path.
@@ -228,6 +237,13 @@ grep -q -- '--squash --match-head-commit' "$CALLS" \
   && fail "a refused admission still reached the merge" || pass "a refused admission never reaches the merge"
 write_base; ADMISSION_OUT=false expect_fail "an admission that does not print true is not merged" \
   '::error::merge admission did not print true' run_promote
+write_base; ADMISSION_OUT=$'::warning::advisory\ntrue' expect_pass "an admission whose last line is true after warnings merges" run_promote
+write_base; ADMISSION_OUT=$'true\n::warning::trailing' expect_fail "an admission whose last line is not true is not merged" \
+  '::error::merge admission did not print true' run_promote
+write_base; RULE_SCOPE_RC=1 expect_fail "a base ref with an unmodelled rule kind is not merged" \
+  'rule kinds the merge admission assertion does not evaluate' run_promote
+grep -q -- '--squash --match-head-commit' "$CALLS" \
+  && fail "an unmodelled rule kind still reached the merge" || pass "an unmodelled rule kind never reaches the merge"
 write_base
 for draft_state in '.draft=true' 'del(.draft)' '.draft=null' '.draft="false"'; do
   write_base

@@ -154,7 +154,9 @@ if not isinstance(archived_run, str) or not archived_run:
     sys.stderr.write("canonical-slate-json fence is missing string run_id\n")
     sys.exit(1)
 digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-sys.stdout.write(f"{digest}\t{archived_run}\n")
+status = obj.get("status")
+status = status if isinstance(status, str) and re.fullmatch(r"[A-Z][A-Z_]{0,63}", status) else "-"
+sys.stdout.write(f"{digest}\t{archived_run}\t{status}\n")
 ' <<<"$1" 2>"$err_file")" || {
     # Read the whole stderr file, then take the first line — do not pipe into
     # head (pipefail-sigpipe / #1430).
@@ -350,13 +352,34 @@ slate_verify_out="$(parse_slate_fence "$archive_text")" || {
   echo "::error::$slate_verify_out"
   exit 1
 }
-IFS=$'\t' read -r computed_digest archived_run_id <<<"$slate_verify_out"
+IFS=$'\t' read -r computed_digest archived_run_id archived_status <<<"$slate_verify_out"
 [[ "$computed_digest" =~ ^[0-9a-f]{64}$ ]] \
   || { echo "::error::arb-consensus archive slate digest computation failed"; exit 1; }
 [ "$archived_run_id" = "$run_id" ] \
   || { echo "::error::arb-consensus archive run_id $archived_run_id does not match citation run id $run_id"; exit 1; }
 [ "$computed_digest" = "$slate_digest" ] \
   || { echo "::error::arb-consensus archive slate digest $computed_digest does not match citation digest $slate_digest"; exit 1; }
+
+# The archived board must have approved (ADR 0514): a recorded
+# slate without an approving status approves nothing.
+case "$archived_status" in
+  APPROVED|APPROVED_WITH_CONSTRAINTS|ESCALATED_THEN_OWNER_APPROVED) ;;
+  *) echo "::error::arb-consensus archive slate status $archived_status is not an approving board outcome"; exit 1 ;;
+esac
+
+# The archive must be on main, not only on a branch (#2283): a self-consistent record
+# pushed to any branch would otherwise satisfy this check. compare/<archive>...main is
+# "ahead" or "identical" exactly when the archive commit is an ancestor of main.
+[[ "$archive_sha" =~ ^[0-9a-f]{40}$ ]] \
+  || { echo "::error::arb-consensus archive commit $archive_sha is not a 40-hex object name"; exit 1; }
+reach="$(gh api "repos/$archive_repo/compare/$archive_sha...main" --jq '.status')" || {
+  echo "::error::could not compare arb-consensus archive $archive_sha with $archive_repo main"
+  exit 3
+}
+case "$reach" in
+  ahead|identical) ;;
+  *) echo "::error::arb-consensus archive $archive_sha is not reachable from $archive_repo main ($reach)"; exit 1 ;;
+esac
 
 # Re-fetch the citation review to prove it was not edited after listing.
 live="$(gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$citation_id")" || {

@@ -381,6 +381,7 @@ repos/{}/check-runs/{}/annotations~annotations are appended through a check run'
 repos/{}/collaborators/{}/permission~fingerprinted for every reviewing user
 repos/{}/commits/{}/check-runs~fingerprinted
 repos/{}/commits/{}/status~fingerprinted
+repos/{}/compare/{}...main~monotone: an archive commit once reachable from main stays reachable; a refusal is lifted only by a new citation review, and the review listing is fingerprinted
 repos/{}/contents/{}~read only at a 40-hex ref, which is immutable
 repos/{}/git/trees/{}~read only at the exact head, which is immutable
 repos/{}/pulls/{}/files~fingerprinted

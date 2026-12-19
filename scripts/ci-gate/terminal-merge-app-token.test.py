@@ -176,6 +176,19 @@ def validate(document: dict, raw: str) -> list[str]:
         problems.append("preflight/authorization/mint/merge/confirmation ordering drifted")
     if "ORG_ADMIN_TOKEN" in raw:
         problems.append("terminal workflow still depends on ORG_ADMIN_TOKEN")
+    # Non-bypass admission (ADR 0269 Decision 2, arb-dg2520-r1): the receipt step emits the
+    # only authorization the mint depends on, and only after the receipt, the merge
+    # admission assertion and the rule-kind scope check, in that order.
+    script = receipt.get("run", "")
+    marks = [script.find(needle) for needle in (
+        "scripts/ci-gate/independent-review-receipt.sh",
+        "scripts/assert-mergeable-head.sh",
+        '[ "${admission##*$\'\\n\'}" = true ]',
+        "scripts/ci-gate/terminal-rule-scope.sh",
+        'echo "authorized=true"',
+    )]
+    if -1 in marks or marks != sorted(marks) or script.count('authorized=true') != 1:
+        problems.append("receipt step does not authorize only after the receipt, admission assertion and rule scope")
     return problems
 
 
@@ -199,6 +212,19 @@ def main() -> None:
     job = document["jobs"]["privileged_merge"]
 
     mutations: list[tuple[str, dict, str]] = []
+    for label, old, new in (
+        ("authorization before the admission assertion", 'bash .gate-trust/scripts/assert-mergeable-head.sh', 'true || bash .gate-trust/scripts/assert-mergeable-head.sh'),
+        ("missing rule-kind scope check", 'bash .gate-trust/scripts/ci-gate/terminal-rule-scope.sh "$TARGET_REPO" "$DEFAULT_BRANCH"\n', ''),
+    ):
+        mutant = copy.deepcopy(document)
+        step = named_step(mutant["jobs"]["privileged_merge"], "Revalidate independent review receipt")
+        if label.startswith("authorization before"):
+            step["run"] = step["run"].replace('echo "authorized=true" >>"$GITHUB_OUTPUT"', '').replace(
+                'admission="$(', 'echo "authorized=true" >>"$GITHUB_OUTPUT"\n          admission="$(', 1)
+        else:
+            assert old in step["run"], label
+            step["run"] = step["run"].replace(old, new)
+        mutations.append((label, mutant, raw))
     mutant = copy.deepcopy(document)
     named_step(mutant["jobs"]["privileged_merge"], "Mint exact-repository terminal merge App token")["with"]["repositories"] = "*"
     mutations.append(("repository wildcard", mutant, raw))
