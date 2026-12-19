@@ -368,7 +368,7 @@ IFS=$'\t' read -r computed_digest archived_run_id <<<"$slate_verify_out"
 [ "$computed_digest" = "$slate_digest" ] \
   || { echo "::error::arb-consensus archive slate digest $computed_digest does not match citation digest $slate_digest"; exit 1; }
 
-# The archived board must have approved this pull request at this head (ADR 0514).
+# The archived board must have approved this pull request at this head (ADR 0521).
 # Digest and run id prove only which record is cited; without this binding any approving
 # record on main could be replayed on an unrelated pull request. The slate names its
 # subject either as heads {"owner/repo#n": sha} or as pr "owner/repo#n" with head sha.
@@ -412,7 +412,7 @@ for entry in subjects:
     if "decision" in entry and entry["decision"] not in {"eligible", "conditionally_eligible"}:
         refuse("a slate subject records decision %r" % (entry["decision"],))
 # delivery_conditions_clear and custody describe delivery readiness after the merge, which
-# an architecture approval does not establish; they do not gate the merge (ADR 0514).
+# an architecture approval does not establish; they do not gate the merge (ADR 0521).
 if "kind_a_blocking" in slate and slate["kind_a_blocking"] != []:
     refuse("slate kind_a_blocking is not empty")
 heads = slate.get("heads")

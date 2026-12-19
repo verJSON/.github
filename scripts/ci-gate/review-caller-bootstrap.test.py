@@ -118,7 +118,7 @@ GATE_COMPOSED = "ae70e4ef0a70fa446fc6583a2473f2b4e68eac36"
 GATE_PRECOMPOSED = "e7db320ec8c63d36678623849f53b9fd88b1b0cb"
 LABEL_SPLIT = "0f8aead1065df13ef8cf232f7f2527c7d35da8a1"
 PRIVILEGED_TEMPLATE = "0bc98a81b6f42744d23ec1cc9af8e7053d324bf8"
-# The privileged and retry callers' statuses epoch (ADR 0514).
+# The privileged and retry callers' statuses epoch (ADR 0521).
 PRIVILEGED_STATUSES = "b83a131a644eaf6d352e121645527e5b4b5bc358"
 TEMPLATE_BOUNDARIES = (GATE_GUARD, GATE_COMPOSED, GATE_PRECOMPOSED, LABEL_SPLIT, PRIVILEGED_TEMPLATE, PRIVILEGED_STATUSES)
 # Ancestors verified with git merge-base --is-ancestor against those commits.

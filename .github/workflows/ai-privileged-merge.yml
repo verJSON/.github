@@ -535,7 +535,7 @@ jobs:
             "$TARGET_REPO" "$PR_NUMBER" "$EXPECTED_HEAD_SHA" "$receipt"
           IFS=$'\t' read -r review_id reviewer <"$receipt"
           echo "Independent review receipt $review_id for exact head $EXPECTED_HEAD_SHA was terminally revalidated for $reviewer."
-          # Non-bypass admission (ADR 0269 Decision 2, ADR 0514): the merge App
+          # Non-bypass admission (ADR 0269 Decision 2, ADR 0521): the merge App
           # bypasses rulesets, so it merges only a head for which the canonical assertion
           # prints true -- every required context and workflow passed, nothing else is
           # pending or red, nothing was deferred, and Gate R holds.

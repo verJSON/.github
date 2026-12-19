@@ -1,4 +1,4 @@
-# 0514 — Restore the terminal merge behind non-bypass admission
+# 0521 — Restore the terminal merge behind non-bypass admission
 
 - **Date:** 2026-12-18
 - **Status:** Accepted on Architecture Review Board approval (run `arb-dg2520-r1`). Its chair record is archived in this repository and cited at the merge head.

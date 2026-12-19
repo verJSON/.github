@@ -370,7 +370,7 @@ else
   fail "a check-run inventory larger than one argument is fingerprinted whole (rc=$RC, output: $OUT, stderr: ${ERR:0:300})"
 fi
 
-# --- the cited record's blob at main is an input (ADR 0514) ----------------------------------------
+# --- the cited record's blob at main is an input (ADR 0521) ----------------------------------------
 # A record corrected, removed or newly landed on main changes Gate R's answer without an event
 # to the pull request, so it must change the digest; a missing record is a recorded absence.
 cite_seed() {

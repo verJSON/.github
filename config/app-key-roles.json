@@ -17,7 +17,7 @@
       "input": "merge_environment",
       "confinement": "canonical",
       "organization_copy": "withdraw",
-      "reason": "The admitted terminal merge (ADR 0514) mints an exact-repository merge token through the caller-selected main-only environment; older pinned callers still use the same key."
+      "reason": "The admitted terminal merge (ADR 0521) mints an exact-repository merge token through the caller-selected main-only environment; older pinned callers still use the same key."
     },
     {
       "role": "ai-review",

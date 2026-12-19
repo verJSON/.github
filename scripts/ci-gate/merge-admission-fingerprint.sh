@@ -112,7 +112,7 @@ while IFS= read -r login; do
   cat "$work/record" >>"$work/permissions"
 done <"$work/logins"
 
-# Gate R's citation reads the cited record at the verJSON/.github main tip (ADR 0514): a
+# Gate R's citation reads the cited record at the verJSON/.github main tip (ADR 0521): a
 # record corrected, removed or newly landed on main changes the verdict without any event
 # to this pull request. Record each cited path's blob at main, or its absence; an
 # unrelated push to main leaves these unchanged.

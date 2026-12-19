@@ -52,7 +52,7 @@ NON_ASCII_PROBES = ("\u00e9", "\uff41", "\uff21", "\u0663", "\uff13", "\u00a0")
 # in each workflow: one downloaded-helper digest and two verified-copy digests.
 # The terminal hold removed the merge App client-ID and successful-merge
 # artifact-ID guards along with their credential and cleanup paths (#1956);
-# restoring the admitted terminal merge (ADR 0514) adds them back.
+# restoring the admitted terminal merge (ADR 0521) adds them back.
 # The agent delivery claim dispatcher (#2191) adds three canonical ASCII
 # guards on repository, pull_request number, and head_sha.
 # Shapes the scanner cannot judge, each with the reason it is safe.

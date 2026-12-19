@@ -31,7 +31,7 @@ PINNED_SHA=24db445fe410df7bfbd740d8766b2d9ad8e73915
 MARKER="<!-- independent-review:v1 pr:$PR head:$HEAD_SHA verdict:approved -->"
 ARB_RUN=arb-test-2026-11-17
 # #2189: digest is SHA-256 of the canonical-slate-json fence body (single JSON line).
-# The slate names this pull request and head as its subject (ADR 0514).
+# The slate names this pull request and head as its subject (ADR 0521).
 ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" --arg key "$REPO#$PR" --arg head "$HEAD_SHA" \
   '{heads:{($key):$head,("verJSON/.github#121"):$head},issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
 ARB_SLATE="$(printf '%s' "$ARB_SLATE_JSON" | sha256sum | awk '{print $1}')"
@@ -89,7 +89,7 @@ case "$args" in
     path="${args#*/contents/}"; path="${path%%\?*}"
     # BAD_RECORD_PATH serves BAD_RECORD_B64 instead, so one record of several can differ.
     content="$ARCHIVE_B64"; [ "$path" != "${BAD_RECORD_PATH:-}" ] || content="$BAD_RECORD_B64"
-    # TIP_RECORD_B64 stands in for the record as the main tip serves it (ADR 0514).
+    # TIP_RECORD_B64 stands in for the record as the main tip serves it (ADR 0521).
     if [ -n "${TIP_RECORD_B64:-}" ] && [[ "$args" == *"ref=4444444444444444444444444444444444444444"* ]]; then content="$TIP_RECORD_B64"; fi
     # Like GitHub, only a file carries content and encoding; a directory is an array.
     jq -nc --arg c "$content" --arg type "${CONTENTS_TYPE:-file}" --arg path "${CONTENTS_SERVED_PATH:-$path}" \
@@ -351,7 +351,7 @@ run
 expect "a citation whose archived slate does not record an approving outcome fails Gate R" 6 \
   "slate status 'CHANGES_REQUESTED' is not an approving board outcome"
 # A board outcome that is not a merge approval, or a slate about another pull request or
-# head, approves nothing here (ADR 0514): digest and run id only identify the record.
+# head, approves nothing here (ADR 0521): digest and run id only identify the record.
 slate_case() { # label expected-rc needle jq-edit
   reset_env
   local json digest text

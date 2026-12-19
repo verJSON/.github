@@ -55,7 +55,7 @@ printf 'terminal-rule-scope %s\n' "$*" >>"$CALLS"
 exit "${RULE_SCOPE_RC:-0}"
 SH
 # Stand-in for the merge admission assertion, which its own suites exercise; the
-# promotion must refuse unless it prints true (ADR 0514, ADR 0269).
+# promotion must refuse unless it prints true (ADR 0521, ADR 0269).
 cat >"$tmp/run/.gate-trust/scripts/assert-mergeable-head.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'assert-mergeable-head %s\n' "$*" >>"$CALLS"
@@ -184,7 +184,7 @@ write_base() {
   jq -nc --arg head "$EXPECTED_HEAD_SHA" \
     '{id:9001,name:"AI review authorization",head_sha:$head,status:"completed",conclusion:"success",app:{id:15368,slug:"github-actions"}}' >"$CHECK_FILE"
   ARB_RUN=arb-test-2026-11-17
-  # The slate names this pull request and head as its subject (ADR 0514).
+  # The slate names this pull request and head as its subject (ADR 0521).
   ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" --arg key "$TARGET_REPO#$PR_NUMBER" --arg head "$EXPECTED_HEAD_SHA" \
     '{heads:{($key):$head},issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
   ARB_SLATE="$(printf '%s' "$ARB_SLATE_JSON" | sha256sum | awk '{print $1}')"
