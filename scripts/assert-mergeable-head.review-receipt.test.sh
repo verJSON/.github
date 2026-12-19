@@ -375,6 +375,13 @@ slate_case "a merge_decision that does not approve fails Gate R" 6 "merge_decisi
   '.merge_decision = "NOT_AT_PINNED_HEAD"'
 slate_case "a non-empty kind_a_blocking fails Gate R" 6 "kind_a_blocking is not empty" '.kind_a_blocking = ["CAKEY"]'
 slate_case "board_consensus false fails Gate R" 6 "board_consensus is not true" '.board_consensus = false'
+slate_case "a validator_status other than APPROVED fails Gate R" 6 "validator_status 'CHANGES_REQUESTED' is not APPROVED" \
+  '.validator_status = "CHANGES_REQUESTED"'
+slate_case "run_state_verified false fails Gate R" 6 "run_state_verified is not true" '.run_state_verified = false'
+slate_case "a refusing subject decision fails Gate R" 6 "a slate subject records decision 'ineligible'" \
+  '.subjects = [{"decision": "ineligible"}]'
+slate_case "delivery readiness fields do not gate the merge" 0 "" \
+  '.delivery_conditions_clear = false | .custody = "NOT_READY" | .subjects = [{"decision": "conditionally_eligible"}]'
 slate_case "a supermajority_met false fails Gate R" 6 "supermajority_met is not true" '.supermajority_met = false'
 slate_case "a next_action that does not lead to a merge fails Gate R" 6 "next_action 'FIX_AND_REVERIFY' does not lead to a merge" \
   '.next_action = "FIX_AND_REVERIFY"'
