@@ -528,6 +528,7 @@ caller_expected = {
     "contents": "read",
     "issues": "read",
     "pull-requests": "read",
+    "statuses": "read",
 }
 merge_expected = {**caller_expected, "actions": "read"}
 
@@ -557,7 +558,7 @@ widened = copy.deepcopy(caller)
 widened["permissions"]["contents"] = "write"
 mutations.append(widened)
 extra = copy.deepcopy(caller)
-extra["permissions"]["statuses"] = "read"
+extra["permissions"]["deployments"] = "read"
 mutations.append(extra)
 if any(valid(candidate) for candidate in mutations):
     sys.exit(1)
@@ -655,7 +656,7 @@ on = d.get(True, d.get("on"))
 assert on["workflow_run"]["workflows"] == ["CI", 'x"] , "permissions": "write-all']
 assert d["permissions"] == {
     "actions": "write", "checks": "read", "contents": "read",
-    "issues": "read", "pull-requests": "read"}
+    "issues": "read", "pull-requests": "read", "statuses": "read"}
 RETRY_QUOTED_PY
 
 # An UNSET shell variable is the common way an operator reaches the default:

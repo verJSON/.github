@@ -1426,8 +1426,9 @@ jobs:
               return all(isinstance(item, str) and LABEL_OK.fullmatch(item) is not None for item in value)
 
 
-          def render_privileged(sha, required_checks, runner_labels=None):
-              require(SHA.fullmatch(sha) is not None and valid_checks(required_checks) is True,
+          def render_privileged(sha, required_checks, runner_labels=None, epoch="statuses"):
+              require(SHA.fullmatch(sha) is not None and valid_checks(required_checks) is True
+                      and epoch in {"base", "statuses"},
                       "is not the generated caller at the stale and contract revisions")
               require(runner_labels is None or valid_runner_labels(runner_labels) is True,
                       "is not the generated caller at the stale and contract revisions")
@@ -1474,6 +1475,7 @@ jobs:
                   "  contents: read\n"
                   "  issues: read\n"
                   "  pull-requests: read\n"
+                  + ("  statuses: read\n" if epoch == "statuses" else "") +
                   "\n"
                   "# Deliberately distinct from the canonical workflow's concurrency group.\n"
                   "concurrency:\n"
@@ -1503,9 +1505,9 @@ jobs:
               ).encode()
 
 
-          def render_retry(sha, workflow_names, required_checks):
+          def render_retry(sha, workflow_names, required_checks, epoch="statuses"):
               require(SHA.fullmatch(sha) is not None and valid_workflow_names(workflow_names) is True
-                      and valid_checks(required_checks) is True,
+                      and valid_checks(required_checks) is True and epoch in {"base", "statuses"},
                       "is not the generated caller at the stale and contract revisions")
               return (
                   "# GENERATED FILE — do not edit by hand.\n"
@@ -1525,6 +1527,7 @@ jobs:
                   "  contents: read\n"
                   "  issues: read\n"
                   "  pull-requests: read\n"
+                  + ("  statuses: read\n" if epoch == "statuses" else "") +
                   "\n"
                   "jobs:\n"
                   "  retry:\n"
@@ -1576,7 +1579,12 @@ jobs:
               ("0f8aead1065df13ef8cf232f7f2527c7d35da8a1", "label"),
               ("e7db320ec8c63d36678623849f53b9fd88b1b0cb", "lifecycle"),
           )
-          PRIVILEGED_TEMPLATE_EPOCH = "0bc98a81b6f42744d23ec1cc9af8e7053d324bf8"
+          # The statuses epoch grants `statuses: read`, which the terminal merge admission
+          # assertion reads (ADR 0521).
+          PRIVILEGED_TEMPLATE_EPOCHS = (
+              ("b83a131a644eaf6d352e121645527e5b4b5bc358", "statuses"),
+              ("0bc98a81b6f42744d23ec1cc9af8e7053d324bf8", "base"),
+          )
           GENERATED_CALLERS = {
               ".github/workflows/gate-rearm.yml": "gate",
               ".github/workflows/ai-review-label-rearm.yml": "label",
@@ -1596,7 +1604,9 @@ jobs:
               kind = GENERATED_CALLERS[path]
               reason = "is not the generated caller at the stale and contract revisions"
               if kind in {"privileged", "retry"}:
-                  require(descends(PRIVILEGED_TEMPLATE_EPOCH, stale) is True and descends(PRIVILEGED_TEMPLATE_EPOCH, contract) is True, reason)
+                  epoch_base = template_name(stale, PRIVILEGED_TEMPLATE_EPOCHS, descends)
+                  epoch_head = template_name(contract, PRIVILEGED_TEMPLATE_EPOCHS, descends)
+                  require(epoch_base in {"base", "statuses"} and epoch_head in {"base", "statuses"}, reason)
               if kind == "gate":
                   epoch_base = template_name(stale, GATE_TEMPLATE_EPOCHS, descends)
                   epoch_head = template_name(contract, GATE_TEMPLATE_EPOCHS, descends)
@@ -1610,11 +1620,11 @@ jobs:
                   require(before == render_label(epoch_base, stale) and after == render_label(epoch_head, contract), reason)
               elif kind == "privileged":
                   checks, labels = extract_privileged(before)
-                  require(before == render_privileged(stale, checks, labels) and after == render_privileged(contract, checks, labels), reason)
+                  require(before == render_privileged(stale, checks, labels, epoch_base) and after == render_privileged(contract, checks, labels, epoch_head), reason)
               else:
                   require(kind == "retry", reason)
                   names, checks = extract_retry(before)
-                  require(before == render_retry(stale, names, checks) and after == render_retry(contract, names, checks), reason)
+                  require(before == render_retry(stale, names, checks, epoch_base) and after == render_retry(contract, names, checks, epoch_head), reason)
 
 
           def subset_substituted(before, after, swaps):
@@ -1800,12 +1810,13 @@ jobs:
                           and arguments[1] in {"lifecycle", "label"} and SHA.fullmatch(arguments[2])):
                       sys.stdout.buffer.write(render_label(arguments[1], arguments[2]))
                       return 0
-                  if (arguments[:1] == ["render-privileged"] and len(arguments) in {3, 4}
-                          and SHA.fullmatch(arguments[1])):
-                      sys.stdout.buffer.write(render_privileged(arguments[1], arguments[2], arguments[3] if len(arguments) == 4 else None))
+                  if (arguments[:1] == ["render-privileged"] and len(arguments) in {4, 5}
+                          and arguments[1] in {"base", "statuses"} and SHA.fullmatch(arguments[2])):
+                      sys.stdout.buffer.write(render_privileged(arguments[2], arguments[3], arguments[4] if len(arguments) == 5 else None, arguments[1]))
                       return 0
-                  if (len(arguments) == 4 and arguments[0] == "render-retry" and SHA.fullmatch(arguments[1])):
-                      sys.stdout.buffer.write(render_retry(arguments[1], arguments[2], arguments[3]))
+                  if (len(arguments) == 5 and arguments[0] == "render-retry"
+                          and arguments[1] in {"base", "statuses"} and SHA.fullmatch(arguments[2])):
+                      sys.stdout.buffer.write(render_retry(arguments[2], arguments[3], arguments[4], arguments[1]))
                       return 0
               except Ineligible as error:
                   print(f"not a stale review caller bootstrap: {error}", file=sys.stderr)
