@@ -43,6 +43,11 @@ case "$args" in
   *"pr view "*"--json headRefOid,baseRefName"*) printf '%s\n' "$PR_JSON_FIXTURE" ;;
   *"/rules/branches/"*) printf '%s\n' "$RULES_FIXTURE" ;;
   *"/rulesets/"*)
+    printf '%s\n' "$args" >>"$RULESET_REQUEST_LOG"
+    if [ -n "${EXPECTED_RULESET_REQUEST:-}" ] && [ "$args" != "$EXPECTED_RULESET_REQUEST" ]; then
+      echo "gh: Not Found (HTTP 404)" >&2
+      exit 1
+    fi
     [ "${FAIL_RULESET:-0}" -eq 0 ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }
     printf '%s\n' "$RULESET_FIXTURE" ;;
   *"/check-runs?per_page"*) printf '%s\n' "$CHECK_RUNS_FIXTURE" ;;
@@ -145,11 +150,11 @@ expect() { # label expected-rc needle
 # and nothing in the refusal advises any way to re-arm: a re-arm itself, a reopen, a
 # new head, a re-run of the run, the interim recovery, or the sweep. The prohibition
 # itself and the required workflow's path (gate-rearm.yml) are not advice.
-expect_no_rearm() { # label reason
+expect_no_rearm() { # label reason [expected-rc]
   local advice
   advice="${OUT//Do not re-arm./}"
   advice="${advice//"$GATE_PATH"/}"
-  if [ "$RC" -eq 3 ] && grep -qF -- "[$2] Do not re-arm. The evidence cannot be attributed. Re-run the read-only assertion. If the refusal persists, escalate on #1905 with the message." <<<"$OUT" \
+  if [ "$RC" -eq "${3:-3}" ] && grep -qF -- "[$2] Do not re-arm. The evidence cannot be attributed. Re-run the read-only assertion. If the refusal persists, escalate on #1905 with the message." <<<"$OUT" \
      && ! grep -qiE 're-?arm|reopen|push a new head|re-?run (this|the) (run|arm|required (arm|workflow))|re-?trigger|interim recovery|sweep' <<<"$advice"; then pass "$1"
   else fail "$1 (rc=$RC, output: $OUT)"; fi
 }
@@ -164,7 +169,9 @@ default_check_runs="$(check_runs "$(check_run 1 'CI / test' success 500),$local_
 default_runs="$(wf_runs "$(required_run 41703191233 701 198 2026-11-03T19:25:55Z cancelled),$(local_run 41703192236 702 113 2026-11-03T19:25:55Z success)")"
 reset_env() {
   rm -f "$JOBS_DIR"/*.json
-  unset FAIL_RULESET
+  unset FAIL_RULESET EXPECTED_RULESET_REQUEST
+  export RULESET_REQUEST_LOG="$tmp/ruleset-requests"
+  : >"$RULESET_REQUEST_LOG"
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"}}"
   export RULES_FIXTURE="$default_rules"
   export RULESET_FIXTURE="$default_ruleset"
@@ -563,20 +570,161 @@ expect "a ruleset read that no longer carries the branch rule's required workflo
 expect_no_rearm "a changed refusal never advises a re-arm" changed
 
 # --- a workflows rule Gate W cannot read ------------------------------------------
+reset_env
+CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" 9007199254740993)]"
+RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" 9007199254740992)"
+run
+expect "a branch ruleset ID that rounds to an adjacent ID leaves Gate W unevaluated" 1 \
+  "a workflow ruleset or repository ID is not an integer within jq's safe range"
+if [ -s "$RULESET_REQUEST_LOG" ]; then
+  fail "an unsafe branch ruleset ID must not cause a metadata request ($(cat "$RULESET_REQUEST_LOG"))"
+else
+  pass "an unsafe branch ruleset ID never causes a metadata request"
+fi
+
+reset_env
+RULES_FIXTURE="${default_rules/1269388380/-9007199254740992}"
+run
+expect "an unsafe branch workflow repository ID leaves Gate W unevaluated" 1 \
+  "a workflow ruleset or repository ID is not an integer within jq's safe range"
+if [ -s "$RULESET_REQUEST_LOG" ]; then
+  fail "an unsafe branch workflow repository ID must not cause a metadata request ($(cat "$RULESET_REQUEST_LOG"))"
+else
+  pass "an unsafe branch workflow repository ID never causes a metadata request"
+fi
+
+reset_env
+RULESET_FIXTURE="${default_ruleset/1269388380/9007199254740993}"
+run
+expect "an unsafe detail workflow repository ID is an evaluation fault" 1 \
+  "malformed ruleset details: could not validate exact numeric rule IDs"
+if [ "$(cat "$RULESET_REQUEST_LOG")" = "api repos/$REPO/rulesets/$RULESET_ID" ]; then
+  pass "an unsafe detail workflow repository ID is rejected after the exact metadata request"
+else
+  fail "an unsafe detail workflow repository ID must be read at the expected ruleset ($(cat "$RULESET_REQUEST_LOG"))"
+fi
+
+# Exercise alternate spellings on each side of the metadata read independently.
+while read -r identity branch_id detail_id; do
+  reset_env
+  CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+  RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+  RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" "$branch_id")]"
+  RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" "$detail_id")"
+  export EXPECTED_RULESET_REQUEST="api repos/$REPO/rulesets/$identity"
+  run
+  request="$(cat "$RULESET_REQUEST_LOG")"
+  if [ "$RC" -eq 0 ] && [ "$OUT" = true ] && [ "$request" = "$EXPECTED_RULESET_REQUEST" ]; then
+    pass "branch ruleset ID $branch_id and detail ID $detail_id bind through the exact metadata request"
+  else
+    fail "branch ruleset ID $branch_id and detail ID $detail_id failed exact metadata binding (expected $EXPECTED_RULESET_REQUEST, got $request, rc=$RC, output: $OUT)"
+  fi
+done <<IDS
+$RULESET_ID $RULESET_ID.0 $RULESET_ID
+$RULESET_ID ${RULESET_ID}0e-1 $RULESET_ID
+$RULESET_ID $RULESET_ID $RULESET_ID.0
+$RULESET_ID $RULESET_ID ${RULESET_ID}0e-1
+9007199254740991 9007199254740991.0 9007199254740991
+9007199254740991 90071992547409910e-1 9007199254740991
+9007199254740991 9007199254740991 9007199254740991.0
+9007199254740991 9007199254740991 90071992547409910e-1
+IDS
+
+for key in ruleset_id repository_id; do
+  reset_env
+  value="$RULESET_ID"
+  [ "$key" != repository_id ] || value=1269388380
+  RULES_FIXTURE="${default_rules//\"$key\":$value/\"$key\":$value.0000000000001}"
+  run
+  expect "a fractional branch workflow $key that rounds to its integer leaves Gate W unevaluated" 1 \
+    "Gate W: the workflows rules of main carry a rule it cannot read"
+done
+for key in id repository_id; do
+  reset_env
+  value="$RULESET_ID"
+  [ "$key" != repository_id ] || value=1269388380
+  RULESET_FIXTURE="${default_ruleset//\"$key\":$value/\"$key\":$value.0000000000001}"
+  run
+  expect "a fractional ruleset detail $key that rounds to its integer leaves Gate W unevaluated" 1 \
+    "malformed ruleset details"
+done
+
+for constant in NaN Infinity -Infinity; do
+  reset_env
+  CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+  RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+  RULES_FIXTURE="${default_rules/1269388380/$constant}"
+  RULESET_FIXTURE="${default_ruleset/1269388380/$constant}"
+  run
+  expect "a nonfinite branch workflow repository ID $constant leaves Gate W unevaluated" 1 \
+    "Gate W: the workflows rules of main carry a rule it cannot read"
+
+  RULES_FIXTURE="$default_rules"
+  run
+  expect "a nonfinite ruleset workflow repository ID $constant leaves Gate W unevaluated" 1 "malformed ruleset details"
+done
+
+reset_env
+CHECK_RUNS_FIXTURE="$(check_runs "$(check_run 1 'CI / test' success 500),$(check_run 31 'event-policy' success 703),$(check_run 32 'arm' success 703)")"
+RUNS_FIXTURE="$(wf_runs "$(required_run 41711448295 703 211 2026-11-03T20:19:05Z success)")"
+RULES_FIXTURE="[${status_rule%\}},\"ignored\":[NaN,Infinity,-Infinity]}]"$'\n'"[$(workflows_rule "[${workflow_entry/1269388380/1269388380.0}]")]"
+RULESET_FIXTURE="${default_ruleset/\"id\":$RULESET_ID/\"id\":$(("$RULESET_ID" * 10))e-1}"
+RULESET_FIXTURE="${RULESET_FIXTURE%\}},\"ignored\":[NaN,Infinity,-Infinity]}"
+run
+expect "integral decimal IDs still bind a workflow across pages when other fields contain ignored constants" 0 "true"
+
 # A shape change in the rule (a renamed key, a missing ruleset id) must not read as a
 # ref with no required workflow: that is the vacuous pass, and it is reserved for a
 # ref whose rules carry no workflows rule at all.
 for mutation in 'del(.ruleset_id)' '.ruleset_id = "20722935"' '.ruleset_id = 0' \
-                'del(.parameters.workflows)' '.parameters.workflows = {}' '.parameters.workflows = []' \
+                'del(.parameters.workflows)' '.parameters.workflows = {}' \
                 '.parameters.workflows[0] |= del(.path)' '.parameters.workflows[0].path = ""' \
-                '.parameters.workflows[0] = "gate-rearm.yml"'; do
+                '.parameters.workflows[0] = "gate-rearm.yml"' \
+                '.parameters.workflows[0] |= del(.repository_id)' '.parameters.workflows[0].repository_id = 1.5' \
+                '.parameters.workflows[0].sha = false' '.parameters.workflows[0].ref = []'; do
   reset_env
   RULES_FIXTURE="[$status_rule,$(workflows_rule "[$workflow_entry]" | jq -c "$mutation")]"
   run
-  expect "a workflows rule mutated by '$mutation' fails Gate W as unreadable" 3 \
+  expect "a workflows rule mutated by '$mutation' leaves Gate W unevaluated" 1 \
     "Gate W: the workflows rules of main carry a rule it cannot read"
-  expect_no_rearm "an unreadable-rule refusal for '$mutation' never advises a re-arm" "unreadable rule"
+  expect_no_rearm "an unreadable rule '$mutation' never advises a re-arm" "unreadable rule" 1
 done
+
+reset_env
+RULES_FIXTURE="[$status_rule,$(workflows_rule '[]'),$(workflows_rule "[$workflow_entry]")]"
+run
+expect "an empty readable branch workflows list remains a Gate W refusal" 3 "empty workflows list"
+expect_no_rearm "an empty branch workflows list never advises a re-arm" "unreadable rule"
+
+for mutation in '.rules = {}' '.rules += [null]' '.updated_at = false' \
+                '.rules[0].parameters.workflows += [null]' \
+                '.rules[0].parameters.workflows[0].repository_id = false' \
+                '.rules[0].parameters.workflows[0].sha = []'; do
+  reset_env
+  RULESET_FIXTURE="$(jq -c "$mutation" <<<"$default_ruleset")"
+  run
+  expect "ruleset detail mutated by '$mutation' leaves Gate W unevaluated" 1 "malformed ruleset details"
+done
+
+reset_env
+RULESET_FIXTURE="$(jq -c 'del(.rules)' <<<"$default_ruleset")"
+run
+expect "a ruleset with omitted rules no longer proves the attached workflow" 3 "changed: ruleset"
+
+reset_env
+RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 '[]')"
+run
+expect "an empty but readable detail workflow list reports a changed rule" 3 "changed: ruleset"
+
+reset_env
+unpinned_entry="$(jq -c '.sha = null | del(.ref)' <<<"$workflow_entry")"
+RULES_FIXTURE="[$status_rule,$(workflows_rule "[$unpinned_entry]")]"
+RULESET_FIXTURE="$(ruleset 2026-11-03T11:39:01.138-05:00 "[$unpinned_entry]")"
+run
+expect "an unpinned workflow entry with optional fields missing or null remains readable" 3 \
+  "cancelled: required run"
 
 # --- unreadable -------------------------------------------------------------------
 reset_env
@@ -589,7 +737,7 @@ expect "a refused ruleset read faults and names the repository Metadata grant" 1
 # id) dates nothing.
 for body in "$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" 1)" \
             "$(ruleset 2026-11-03T11:39:01.138-05:00 "[$workflow_entry]" "\"$RULESET_ID\"")" \
-            '[]' 'null' '"ruleset"'; do
+            '[]' 'null' '"ruleset"' ''; do
   reset_env
   RULESET_FIXTURE="$body"
   run
