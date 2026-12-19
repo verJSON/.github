@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0524](0524-dotgithub-2520-terminal-merge-restore-delta-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) delta board (verJSON/.github#2520) |
 | [0522](0522-dotgithub-2520-terminal-merge-restore-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) board (verJSON/.github#2520) |
 | [0521](0521-restore-terminal-merge-behind-non-bypass-admission/README.md) | 2026-12-18 | Restore the terminal merge behind non-bypass admission |
 | [0519](0519-editor-601-keystroke-p95-confidence-band-arb/README.md) | 2026-12-19 | Archive the keystroke gate reports a p95 confidence band, reporting only (ADR 0064) board (verjson-editor#616) |
