@@ -123,7 +123,8 @@ case "$*" in
       '{id:$id,run_attempt:$attempt,event:"workflow_dispatch",path:$workflow_path,
         display_title:$title,head_branch:$branch,head_repository:{full_name:$repo},repository:{full_name:$repo},
         actor:{login:$actor},triggering_actor:{login:$actor},status:$status} + ($overrides // {})' ;;
-  "api --paginate --slurp repos/$TARGET_REPO/actions/workflows/$dispatch_workflow/runs?event=workflow_dispatch&per_page=100")
+  "api --paginate --slurp repos/$TARGET_REPO/actions/workflows/$dispatch_workflow/runs?event=workflow_dispatch&per_page=100"|\
+  "api --paginate --slurp repos/$TARGET_REPO/actions/workflows/$dispatch_workflow/runs?per_page=100")
     # Verjson/.github#1480 — count the polls so a test can prove which
     # conditions are retried and which are refused on the first look.
     polls=1
@@ -131,11 +132,17 @@ case "$*" in
       polls=$(( $(cat "$CORRELATED_POLLS" 2>/dev/null || echo 0) + 1 ))
       printf '%s' "$polls" >"$CORRELATED_POLLS"
     fi
+    case "${CORRELATED_RUN_RESPONSE:-}" in
+      unavailable) exit 1 ;;
+      malformed) printf '[{"workflow_runs":'; exit 0 ;;
+    esac
     # The run is absent until the APPEARS_AFTER-th poll: eventual consistency on
     # GET /actions/runs, which is the race this issue is about. MISSING keeps it
     # absent forever.
     if [ "${MISSING_CORRELATED_RUN:-false}" = true ] ||
-       [ "$polls" -le "${CORRELATED_RUN_APPEARS_AFTER:-0}" ]; then
+       [ "$polls" -le "${CORRELATED_RUN_APPEARS_AFTER:-0}" ] ||
+       { [ "${EVENT_FILTER_OMITS_RUN:-false}" = true ] &&
+         [[ "$*" == *'event=workflow_dispatch&'* ]]; }; then
       printf '[{"workflow_runs":[]}]\n'; exit 0
     fi
     jq -nc --argjson id "$REVIEW_RUN_ID" \
@@ -143,14 +150,21 @@ case "$*" in
       --arg repo "${RUN_REPOSITORY:-verJSON/example}" --arg branch "$DEFAULT_BRANCH" \
       --argjson attempt "${CORRELATED_RUN_ATTEMPT:-1}" \
       --argjson duplicate "${DUPLICATE_CORRELATED_RUN:-false}" \
+      --argjson overrides "${CORRELATED_RUN_OVERRIDES:-null}" \
+      --arg response "${CORRELATED_RUN_RESPONSE:-}" \
       --arg workflow_path "$dispatch_workflow_path" '
       [{workflow_runs: ([{
         id:$id,run_attempt:$attempt,event:"workflow_dispatch",path:$workflow_path,
         display_title:$title,head_branch:$branch,head_repository:{full_name:$repo},repository:{full_name:$repo}
-      }] + (if $duplicate then [{
+      } + ($overrides // {})] + (if $duplicate then [{
         id:($id + 1),run_attempt:1,event:"workflow_dispatch",path:$workflow_path,
         display_title:$title,head_branch:$branch,head_repository:{full_name:$repo},repository:{full_name:$repo}
-      }] else [] end))}]' ;;
+      }] else [] end))}]
+      | if $response == "object-workflow-runs" then
+          [{workflow_runs: []}, {workflow_runs: {run: .[0].workflow_runs[0]}}]
+        elif $response == "mixed-pages" then
+          [{workflow_runs: []}, {workflow_runs: [ (.[0].workflow_runs[0] | .event = "push") ]}, .[0]]
+        else . end' ;;
   "api --paginate --slurp repos/$TARGET_REPO/actions/runs/$REVIEW_RUN_ID/jobs?filter=all&per_page=100")
     pre="${PREFLIGHT_CONCLUSION:-failure}"; gate="${GATE_CONCLUSION:-skipped}"
     gate_steps='[]'; [ "$gate" = skipped ] || gate_steps='[{"name":"Reserve AI review pass 1","status":"completed","conclusion":"success"}]'
@@ -324,6 +338,10 @@ PROVIDER_REVIEW=true \
   expect_fail "persisted provider review mutation fails closed" "provider reservation, submission, or review evidence" verify
 REVIEW_RUN_ATTEMPT=1 \
   expect_pass "trusted-arm-owned unique initial dispatch admits the receipt" verify
+REVIEW_RUN_ATTEMPT=1 TARGET_REPO=Verjson/.github RUN_REPOSITORY=Verjson/.github EVENT_FILTER_OMITS_RUN=true \
+  expect_pass "a valid dispatch omitted by GitHub's event filter still correlates" verify
+REVIEW_RUN_ATTEMPT=1 CORRELATED_RUN_RESPONSE=mixed-pages \
+  expect_pass "the sole valid dispatch correlates across empty and foreign-event pages" verify
 REVIEW_RUN_ATTEMPT=1 RUN_ACTOR=maintainer \
   expect_fail "manual attempt-one dispatch cannot replay retained receipt" "not trusted-arm owned" verify
 REVIEW_RUN_ATTEMPT=1 AUTHORIZATION_STATE=retained \
@@ -338,6 +356,31 @@ REVIEW_RUN_ATTEMPT=1 DUPLICATE_CORRELATED_RUN=true \
 REVIEW_RUN_ATTEMPT=1 CORRELATED_RUN_ATTEMPT=2 \
   expect_fail "a retried initial dispatch is refused as retried, not as a duplicate" \
   "was retried" verify
+REVIEW_RUN_ATTEMPT=1 CORRELATED_RUN_OVERRIDES='{"id":8002}' \
+  expect_fail "the sole matching dispatch must have the current run ID" \
+  "the sole correlated dispatch is not review run 8001" verify
+
+# The direct run record still correlates. Change one field only in the listing.
+while IFS='|' read -r field overrides; do
+  REVIEW_RUN_ATTEMPT=1 CORRELATED_RUN_OVERRIDES="$overrides" \
+    expect_fail "a listed run with a different $field cannot correlate" \
+    "has not appeared in the workflow run listing after 5 attempts" verify
+done <<'CASES'
+event|{"event":"push"}
+title|{"display_title":"AI review authorization 9002 from arm 7001.1"}
+workflow path|{"path":".github/workflows/another-workflow.yml"}
+branch|{"head_branch":"other"}
+head repository|{"head_repository":{"full_name":"verJSON/other"}}
+repository|{"repository":{"full_name":"verJSON/other"}}
+CASES
+
+REVIEW_RUN_ATTEMPT=1 CORRELATED_RUN_RESPONSE=unavailable \
+  expect_fail "an unavailable workflow run listing fails closed" "correlated-runs lookup failed" verify
+REVIEW_RUN_ATTEMPT=1 CORRELATED_RUN_RESPONSE=malformed \
+  expect_fail "a malformed workflow run listing fails closed" "parse error:" verify
+REVIEW_RUN_ATTEMPT=1 CORRELATED_RUN_RESPONSE=object-workflow-runs \
+  expect_fail "an object-valued workflow_runs cannot authorize its matching run" \
+  "invalid workflow run listing containers" verify
 
 # The absent case is eventually consistent, so it is bound-retried: a run that
 # shows up on the second poll must be admitted rather than refused outright.

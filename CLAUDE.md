@@ -77,6 +77,7 @@ Each entry states the concrete fact and how/when it was last verified — a live
 not just inspection of prose (#956: an entry asserting external status should say how it
 was confirmed, since inspection-only claims go stale silently).
 
+- [#2354](https://github.com/verJSON/.github/issues/2354) — The Actions event filter omitted valid direct-review dispatches. Verified open on 2026-12-02 via `gh issue view`. Close after the repaired receipt-bound path is verified live.
 - [#1954](https://github.com/verJSON/.github/issues/1954) — Authenticate snapshot-to-publisher handoff; existing generated snapshot callers do not provide run-bound handoff evidence. Opt-in `--require-downstream-completion` hold staged for adopters; full authenticated receipt still open. Verified 2026-11-27 via GitHub issue state and branch `fix/1954-downstream-completion-hold`.
 - [#1869](https://github.com/VerJSON/.github/issues/1869) — Canonical node-ci cost levers for trunk-based three-tier flow (build-once ArtifactSet, remaining sandbox profiles). Compatibility-lane helper extraction landed in [#2103](https://github.com/verJSON/.github/pull/2103) / [#2106](https://github.com/verJSON/.github/pull/2106); owner-gated build-once ArtifactSet still open. Verified 2026-11-17 via `gh issue view` and merged PR state.
 

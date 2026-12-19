@@ -171,11 +171,18 @@ select_matching='[.[].workflow_runs[] | select(
   matching_count=0
   poll=1
   while [ "$poll" -le "$runlist_attempts" ]; do
+    # GitHub's event filter can omit valid dispatches (#2354). Check the event locally.
     api correlated-runs "$tmp/correlated-runs.json" --paginate --slurp \
-  "repos/$TARGET_REPO/actions/workflows/$dispatch_workflow/runs?event=workflow_dispatch&per_page=100"
-    matching_count="$(jq --arg title "$expected_title" --arg branch "$DEFAULT_BRANCH" \
+  "repos/$TARGET_REPO/actions/workflows/$dispatch_workflow/runs?per_page=100"
+    matching_count="$(jq -s --arg title "$expected_title" --arg branch "$DEFAULT_BRANCH" \
     --arg repo "$TARGET_REPO" --arg workflow_path "$dispatch_workflow_path" \
-    "$select_matching | length" "$tmp/correlated-runs.json")"
+    '
+      if length == 1 and (.[0] | type == "array" and
+        all(.[]; type == "object" and (.workflow_runs | type == "array"))) then
+        .[0]
+      else
+        error("invalid workflow run listing containers")
+      end | '"$select_matching | length" "$tmp/correlated-runs.json")"
     [ "$matching_count" -eq 0 ] || break
     [ "$poll" -eq "$runlist_attempts" ] || sleep 3
     poll=$((poll + 1))
