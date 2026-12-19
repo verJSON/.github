@@ -3,6 +3,7 @@ set -uo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 workflow="$root/.github/workflows/node-ci.yml"
+export SERVICE_IMAGE_HELPER="$root/scripts/ci_anonymous_service_images.py"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 fails=0
 pass(){ printf 'ok   - %s\n' "$1"; }
@@ -40,6 +41,14 @@ mkdir "$tmp/bin"
 cat > "$tmp/bin/docker" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$DOCKER_LOG"
+# Retain the original argv in the log, then parse only supported global options.
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --host|--config) [ "$#" -ge 2 ] || exit 2; shift 2 ;;
+    --host=*|--config=*) shift ;;
+    *) break ;;
+  esac
+done
 case "$1" in
   run) printf 'cache-container-id\n' ;;
   port) printf '127.0.0.1:%s\n' "${MAPPED_PORT:-49321}" ;;
@@ -274,6 +283,17 @@ rc=$?
     && ! grep -qF -- 'memcached-tool-other' "$tmp/docker.log"; } \
   && pass "a glob-shaped cache-health-cmd reaches docker exec literally, never pathname-expanded" \
   || fail "cache-health-cmd underwent pathname expansion: $(grep -E '^exec ' "$tmp/docker.log")"
+
+global_id="$(DOCKER_LOG="$tmp/global-options.log" "$tmp/bin/docker" \
+  --host unix:///var/run/docker.sock --config "$tmp/config" run)"
+[ "$global_id" = cache-container-id ] \
+  && pass "Docker fixture dispatches run after global endpoint/config options" \
+  || fail "Docker fixture ignored the subcommand after global options"
+if DOCKER_LOG="$tmp/global-options.log" "$tmp/bin/docker" --host >/dev/null 2>&1; then
+  fail "Docker fixture accepted a global option without its value"
+else
+  pass "Docker fixture rejects a missing global-option value"
+fi
 
 [ "$fails" -eq 0 ] && { echo "All tests passed."; exit 0; }
 echo "$fails test(s) failed."; exit 1

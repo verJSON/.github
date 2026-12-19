@@ -60,7 +60,9 @@ NON_ASCII_PROBES = ("\u00e9", "\uff41", "\uff21", "\u0663", "\uff13", "\u00a0")
 # key and fails, and an entry that no longer matches a guard fails too.
 # The build-test timeout override (#2386) adds one enumerated ASCII guard
 # in each of the canonical and generated protected Node workflows.
-GUARD_COUNT = 577
+# Anonymous services (#2471) consolidate four inline key guards into one
+# registered Bash literal and add two helper-staging SHA guards: net -1.
+GUARD_COUNT = 576
 REASON_C = "CONTRACT_REF is the contract SHA the generator validated as 40 lowercase hex and embedded. "
 REASON_A = "accepted is generated_set_check argument 5; every call's literal argument is itself scanned as an argument guard. "
 REASON_P = "consumer_pattern is stamp_before argument 2; every call's literal argument is itself scanned as an argument guard. "
@@ -265,6 +267,120 @@ def budget_accepted(block, variable, value, locale):
         timeout=10,
     )
     return result.returncode == 0
+
+
+class RegisteredPythonShellTests(unittest.TestCase):
+    source = "scripts/ci_anonymous_service_images.py"
+    literal = "ENVIRONMENT_VALIDATION"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="registered-shell-scanner-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / ".github/workflows").mkdir(parents=True)
+        (self.root / ".github/actions").mkdir(parents=True)
+        (self.root / "scripts").mkdir()
+
+    def module_text(self, body='[[ "$key" =~ ^[abc]+$ ]]'):
+        return ("ENVIRONMENT_VALIDATION = " + repr(body) + "\n"
+                "def validate_environment(family):\n"
+                "    return subprocess.run(['/usr/bin/bash', '-c', ENVIRONMENT_VALIDATION], env={}).returncode\n")
+
+    def scan(self, text):
+        (self.root / self.source).write_text(text)
+        return list(settable_value_guards.scan_repository(self.root))
+
+    def test_registered_literal_is_scanned_with_source_line(self):
+        guards = self.scan(self.module_text())
+        self.assertEqual(len(guards), 1)
+        self.assertEqual(guards[0].verdict, "canonical")
+        self.assertIn(self.source + ":1", guards[0].source)
+        self.assertIn(self.literal, guards[0].source)
+
+    def test_ranges_and_named_letter_classes_are_rejected_by_existing_classifier(self):
+        for pattern in ("[a-z]", "[A-Z]", "[[:alpha:]]", "[[:alnum:]]"):
+            with self.subTest(pattern=pattern):
+                guards = self.scan(self.module_text('[[ "$key" =~ ^' + pattern + '+$ ]]'))
+                self.assertEqual([guard.verdict for guard in guards], ["collation"])
+
+    def test_missing_registered_source_is_loud(self):
+        with self.assertRaisesRegex(ValueError, "registered Python shell source"):
+            list(settable_value_guards.scan_repository(self.root))
+
+    def test_missing_duplicate_or_dynamic_literal_is_loud(self):
+        valid = self.module_text()
+        for text in (valid.replace("ENVIRONMENT_VALIDATION = ", "DECOY = "), valid.replace(repr('[[ "$key" =~ ^[abc]+$ ]]'), "load_script()"), valid + "ENVIRONMENT_VALIDATION += 'extra'\n"):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, "literal assignment"):
+                    self.scan(text)
+
+    def test_malformed_python_source_is_loud(self):
+        with self.assertRaisesRegex(ValueError, "malformed registered Python shell source"):
+            self.scan("ENVIRONMENT_VALIDATION = (\n")
+
+    def test_literal_must_bind_to_the_exact_bash_execution_source(self):
+        valid = self.module_text()
+        for text in (valid.replace("'-c', ENVIRONMENT_VALIDATION", "'-c', '[[ $key =~ ^[a-z]+$ ]]'"), valid.replace("'/usr/bin/bash'", "'/bin/sh'"), valid.replace("validate_environment", "unused_validator"), valid.replace("(family):", "(family, ENVIRONMENT_VALIDATION='unscanned body'):")):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(ValueError, "source binding"):
+                    self.scan(text)
+
+    def test_unregistered_python_strings_are_not_scanned_or_executed(self):
+        decoy = self.root / "scripts/unrelated.py"
+        decoy.write_text("raise RuntimeError('must never import')\nBASH = '[[ $key =~ ^[a-z]+$ ]]'\n")
+        guards = self.scan(self.module_text())
+        self.assertEqual(len(guards), 1)
+        self.assertEqual(guards[0].verdict, "canonical")
+
+    def test_registered_symbols_reject_unsupported_rebinding_forms(self):
+        suffixes = (
+            "validate_environment = lambda family: subprocess.run(['/usr/bin/bash', '-c', '[[ $key =~ ^[a-z]+$ ]]'])\n",
+            "from other import changed_script as ENVIRONMENT_VALIDATION\n",
+            "import other as validate_environment\n",
+            "def ENVIRONMENT_VALIDATION():\n    return 'changed script'\n",
+            "class ENVIRONMENT_VALIDATION:\n    pass\n",
+            "try:\n    pass\nexcept Exception as ENVIRONMENT_VALIDATION:\n    pass\n",
+            "match value:\n    case ENVIRONMENT_VALIDATION:\n        pass\n",
+            "del validate_environment\n",
+            "from other import *\n",
+        )
+        for suffix in suffixes:
+            with self.subTest(suffix=suffix):
+                with self.assertRaisesRegex(ValueError, "source binding|literal assignment"):
+                    self.scan(self.module_text() + suffix)
+
+    def controlled_module_text(self):
+        return self.module_text().replace("(family):", "(family, selected_bash):").replace(
+            "'/usr/bin/bash'", "'/usr/bin/bash' if os.environ.get('ANONYMOUS_IMAGES') == 'true' else selected_bash")
+
+    def test_exact_controlled_interpreter_choice_retains_literal_coverage(self):
+        guards = self.scan(self.controlled_module_text())
+        self.assertEqual([guard.verdict for guard in guards], ["canonical"])
+
+    def test_controlled_interpreter_choice_rejects_other_sources_or_reversed_modes(self):
+        text = self.controlled_module_text()
+        for changed in (text.replace("'ANONYMOUS_IMAGES'", "'DB_ENV'"),
+                        text.replace("else selected_bash", "else os.environ['CACHE_ENV']"),
+                        text.replace("'/usr/bin/bash' if", "selected_bash if").replace("else selected_bash", "else '/usr/bin/bash'"),
+                        text.replace("    return", "    ENVIRONMENT_VALIDATION\n    return").replace("'-c', ENVIRONMENT_VALIDATION", "'-c', '[[ $key =~ ^[a-z]+$ ]]'"),
+                        text.replace("    return", "    ENVIRONMENT_VALIDATION\n    return").replace("'-c', ENVIRONMENT_VALIDATION", "'-c', other_script"),
+                        text.replace("'-c', ENVIRONMENT_VALIDATION", "'-s', ENVIRONMENT_VALIDATION"),
+                        text.replace("selected_bash):", "selected_bash=load_script()):")):
+            with self.subTest(changed=changed):
+                with self.assertRaisesRegex(ValueError, "source binding"):
+                    self.scan(changed)
+
+    def test_controlled_interpreter_parameter_rebinding_is_rejected(self):
+        for binding in ("selected_bash = os.environ['DB_ENV']", "del selected_bash", "import other as selected_bash"):
+            with self.subTest(binding=binding):
+                text = self.controlled_module_text().replace("    return", "    " + binding + "\n    return")
+                with self.assertRaisesRegex(ValueError, "source binding"):
+                    self.scan(text)
+
+    def test_registered_function_rejects_decorator_substitution(self):
+        decorated = self.module_text().replace("def validate_environment", "@replace_validator\ndef validate_environment")
+        with self.assertRaisesRegex(ValueError, "source binding"):
+            self.scan(decorated)
 
 
 class SettableValueGuardTests(unittest.TestCase):

@@ -435,6 +435,13 @@ on:
         required: false
         type: string
         default: ''
+      anonymous-service-images:
+        description: >-
+          Acquire generic service images anonymously on the fixed local daemon.
+          Secretless hosted Linux only; false preserves Docker credentials/context.
+        required: false
+        type: boolean
+        default: false
       event-name:
         description: Authenticated pull-request event identity.
         required: true
@@ -687,6 +694,12 @@ jobs:
             level|mode-gate|preflight|producer|consumer) ;;
             *) echo "::error::unknown internal build-artifact role" >&2; exit 1 ;;
           esac
+      - name: Require anonymous service images to use secretless mode
+        if: inputs.anonymous-service-images
+        env:
+          SERVICE_IMAGES_SECRETLESS_MODE: ${{ inputs.secretless-pr || inputs.secretless-trusted-ref }}
+        run: |
+          [[ "$SERVICE_IMAGES_SECRETLESS_MODE" == true ]] || { echo '::error::anonymous-service-images requires secretless mode'; exit 1; }
       - name: Reject Postgres compatibility profile conflicts
         env:
           POSTGRES_SANDBOX_PROFILE: ${{ inputs.postgres-sandbox-profile }}
@@ -2857,6 +2870,7 @@ jobs:
           BUILD_ARTIFACT_RUNTIME_INPUT_RUNNER: ${{ toJSON(inputs.runner) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_POSTGRES_SANDBOX_PROFILE: ${{ toJSON(inputs.postgres-sandbox-profile) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_PLAYWRIGHT_SANDBOX_PROFILE: ${{ toJSON(inputs.playwright-sandbox-profile) }}
+          BUILD_ARTIFACT_RUNTIME_INPUT_ANONYMOUS_SERVICE_IMAGES: ${{ toJSON(inputs.anonymous-service-images) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_DB_IMAGE: ${{ toJSON(inputs.db-image) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_DB_PORT: ${{ toJSON(inputs.db-port) }}
           BUILD_ARTIFACT_RUNTIME_INPUT_DB_HEALTH_CMD: ${{ toJSON(inputs.db-health-cmd) }}
@@ -3913,6 +3927,42 @@ jobs:
           PNPM_STORE_DIR: ${{ runner.temp }}/secretless-pnpm-store-${{ github.run_id }}-${{ github.run_attempt }}
           TRANSFER_DIR: ${{ github.workspace }}/.verjson-secretless-transfer-${{ github.run_id }}
         run: rm -rf "$SECRETLESS_CACHE_DIR" "$PNPM_STORE_DIR" "$TRANSFER_DIR"
+      - name: Stage anonymous service image helpers
+        id: anonymous-service-images
+        if: needs.eligibility.outputs.should-run != 'false' && (inputs.db-image != '' || inputs.cache-image != '')
+        env:
+          ANONYMOUS_IMAGES: ${{ inputs.anonymous-service-images }}
+          JOB_WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$ANONYMOUS_IMAGES" != true ]] || [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux ]] || { echo '::error::anonymous service images require hosted Linux'; exit 1; }
+          [[ "$JOB_WORKFLOW_SHA" =~ ^[0123456789abcdef]{40}$ ]]
+          directory="$(mktemp -d "$RUNNER_TEMP/verjson-service-images.XXXXXXXX")"
+          staged=false
+          trap '[[ "$staged" == true ]] || rm -rf -- "$directory"' EXIT
+          for source in ci_public_image_acquisition.py ci_anonymous_service_images.py; do
+            curl --fail --silent --show-error --location "https://raw.githubusercontent.com/Verjson/.github/${JOB_WORKFLOW_SHA}/scripts/$source" -o "$directory/$source"
+          done
+          python3 -I - "$directory" <<'PYTHON'
+          import hashlib, os, stat, sys
+          try:
+              for name, digest in {
+                  "ci_public_image_acquisition.py": "4dc8e72d8e0bc09390b0246b1e24f58fbe8954de92dd68f43eb6ef616af5a4dd",
+                  "ci_anonymous_service_images.py": "173ddac0b53258e481f4bb72fa21c880d3332bf90b93d8c7a1a4d9504ec57c5e",
+              }.items():
+                  fd = os.open(os.path.join(sys.argv[1], name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                  with os.fdopen(fd, "rb") as source:
+                      if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                          raise ValueError()
+                      data = source.read(65537)
+                  if len(data) > 65536 or hashlib.sha256(data).hexdigest() != digest:
+                      raise ValueError()
+          except (OSError, ValueError):
+              sys.exit("anonymous service image helper integrity mismatch")
+          PYTHON
+          printf 'directory=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+          staged=true
       - name: Start database service
         # Optional Postgres service for DB-backed test suites (e.g. Jest against
         # pgvector/pgvector:pg16 with DATABASE_URL). Default-off: this whole step
@@ -3927,6 +3977,10 @@ jobs:
         id: db-service
         if: needs.eligibility.outputs.should-run != 'false' && inputs.db-image != ''
         env:
+          ANONYMOUS_IMAGES: ${{ inputs.anonymous-service-images }}
+          SERVICE_IMAGES_SECRETLESS_MODE: ${{ inputs.secretless-pr || inputs.secretless-trusted-ref }}
+          SERVICE_IMAGE_HELPER: ${{ steps.anonymous-service-images.outputs.directory }}/ci_anonymous_service_images.py
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
           DB_IMAGE: ${{ inputs.db-image }}
           DB_HOST_MODE: ${{ inputs.db-host }}
           DB_ENV: ${{ inputs.db-env }}
@@ -3934,6 +3988,9 @@ jobs:
           DB_HEALTH_CMD: ${{ inputs.db-health-cmd }}
         run: |
           set -euo pipefail
+          if [[ "${ANONYMOUS_IMAGES:-false}" == true ]]; then
+            docker() { python3 -I "$SERVICE_IMAGE_HELPER" docker "$@"; }
+          fi
           DB_HOST_MODE="${DB_HOST_MODE:-auto}"
           # Defaults mirror the workflow_call `default:` above so the extracted
           # run: block behaves identically when exercised directly (test harness).
@@ -3957,45 +4014,10 @@ jobs:
             printf '%s' "$container_scope" | sha256sum | cut -c1-12)"
           docker_env=()
           db_env_lines=()
-          if [[ "$DB_ENV" == *$'\r'* ]]; then
-            echo "db-env: carriage returns are not permitted" >&2
-            exit 1
-          fi
+          python3 -I "$SERVICE_IMAGE_HELPER" validate-env database "$BASH"
           while IFS= read -r line; do
-            # `db-env` is dotenv-shaped, so blank lines and `#` comments are a
-            # natural thing to write in the caller's block scalar. Skip them at
-            # any indentation; every surviving line must be KEY=VALUE, which is
-            # enforced where the lines are exported below.
             case "${line#"${line%%[![:space:]]*}"}" in
               ''|'#'*) continue ;;
-            esac
-            case "$line" in
-              *=*) ;;
-              *)
-                echo "db-env: '$line' is not a KEY=VALUE pair. Every db-env line" \
-                     "must be KEY=VALUE; blank lines and #-comments are ignored." >&2
-                exit 1 ;;
-            esac
-            key="${line%%=*}"
-            if [[ ! "$key" =~ ^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*$ ]]; then
-              echo "db-env: '$key' is not a valid environment variable name" >&2
-              exit 1
-            fi
-            key_upper="${key^^}"
-            case "$key_upper" in
-              BASH_ENV|BASH_XTRACEFD|ENV|PS4|SHELLOPTS|BASHOPTS|PATH|\
-              NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|\
-              PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONUSERBASE|\
-              PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|\
-              JDK_JAVA_OPTIONS|_JAVA_OPTIONS|LD_*|DYLD_*|GITHUB_*|RUNNER_*|\
-              ACTIONS_*|GH_*|DOCKER_*|\
-              GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG_*|GIT_SSL_CAINFO|\
-              GIT_SSL_CAPATH|NPM_CONFIG_*|\
-              HTTP_PROXY|HTTPS_PROXY|FTP_PROXY|ALL_PROXY|NO_PROXY|http_proxy|https_proxy|ftp_proxy|\
-              all_proxy|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR|CURL_CA_BUNDLE|\
-              REQUESTS_CA_BUNDLE|GCONV_PATH)
-                echo "db-env: '$key' cannot override runner execution or workflow state" >&2
-                exit 1 ;;
             esac
             db_env_lines+=("$line")
             case "$line" in
@@ -4021,6 +4043,11 @@ jobs:
           # Best-effort, but never silent: a listing or a removal that fails warns
           # instead of quietly sweeping nothing.
           sweep_cutoff=$(( $(date +%s) - 6 * 60 * 60 ))
+          docker_run_options=()
+          if [[ "${ANONYMOUS_IMAGES:-false}" == true ]]; then
+            DB_IMAGE="$(python3 -I "$SERVICE_IMAGE_HELPER" acquire "$DB_IMAGE")"
+            docker_run_options=(--pull=never)
+          fi
           if ! stale_listing="$(docker ps -a --filter label=verjson-ci=1 \
               --format '{{.ID}} {{.CreatedAt}}' 2>&1)"; then
             echo "warning: could not list CI database containers to sweep:" \
@@ -4056,7 +4083,7 @@ jobs:
           # this container; a `docker run` that fails without printing an ID leaves
           # nothing to remove, and the label sweep above catches any such orphan.
           run_rc=0
-          CONTAINER_ID="$(docker run -d --name "$CONTAINER_NAME" \
+          CONTAINER_ID="$(docker run ${docker_run_options[@]+"${docker_run_options[@]}"} -d --name "$CONTAINER_NAME" \
             --label verjson-ci=1 -p "127.0.0.1::${DB_CONTAINER_PORT}" \
             ${docker_env[@]+"${docker_env[@]}"} "$DB_IMAGE")" || run_rc=$?
           [ -z "$CONTAINER_ID" ] || echo "container-id=$CONTAINER_ID" >> "$GITHUB_OUTPUT"
@@ -4283,12 +4310,19 @@ jobs:
         id: cache-service
         if: needs.eligibility.outputs.should-run != 'false' && inputs.cache-image != ''
         env:
+          ANONYMOUS_IMAGES: ${{ inputs.anonymous-service-images }}
+          SERVICE_IMAGES_SECRETLESS_MODE: ${{ inputs.secretless-pr || inputs.secretless-trusted-ref }}
+          SERVICE_IMAGE_HELPER: ${{ steps.anonymous-service-images.outputs.directory }}/ci_anonymous_service_images.py
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CACHE_IMAGE: ${{ inputs.cache-image }}
           CACHE_ENV: ${{ inputs.cache-env }}
           CACHE_HEALTH_CMD: ${{ inputs.cache-health-cmd }}
           DB_SERVICE_ENABLED: ${{ inputs.db-image != '' }}
         run: |
           set -euo pipefail
+          if [[ "${ANONYMOUS_IMAGES:-false}" == true ]]; then
+            docker() { python3 -I "$SERVICE_IMAGE_HELPER" docker "$@"; }
+          fi
           # Mirrors the workflow_call `default:` above so the extracted run:
           # block behaves identically when exercised directly (test harness).
           CACHE_HEALTH_CMD="${CACHE_HEALTH_CMD:-redis-cli ping}"
@@ -4298,48 +4332,20 @@ jobs:
             printf '%s' "$container_scope" | sha256sum | cut -c1-12)"
           docker_env=()
           cache_env_lines=()
-          if [[ "$CACHE_ENV" == *$'\r'* ]]; then
-            echo "cache-env: carriage returns are not permitted" >&2
-            exit 1
-          fi
+          python3 -I "$SERVICE_IMAGE_HELPER" validate-env cache "$BASH"
           while IFS= read -r line; do
             case "${line#"${line%%[![:space:]]*}"}" in
               ''|'#'*) continue ;;
-            esac
-            case "$line" in
-              *=*) ;;
-              *) echo "cache-env: '$line' is not a KEY=VALUE pair" >&2; exit 1 ;;
-            esac
-            key="${line%%=*}"
-            if [[ ! "$key" =~ ^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_][ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_]*$ ]]; then
-              echo "cache-env: '$key' is not a valid environment variable name" >&2
-              exit 1
-            fi
-            key_upper="${key^^}"
-            case "$key_upper" in
-              DB_HOST|DB_PORT)
-                if [ "$DB_SERVICE_ENABLED" = true ]; then
-                  echo "cache-env: '$key' is reserved while the database service is enabled" >&2
-                  exit 1
-                fi ;;
-              BASH_ENV|BASH_XTRACEFD|ENV|PS4|SHELLOPTS|BASHOPTS|PATH|\
-              NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|\
-              PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONUSERBASE|\
-              PERL5OPT|PERL5LIB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|\
-              JDK_JAVA_OPTIONS|_JAVA_OPTIONS|LD_*|DYLD_*|GITHUB_*|RUNNER_*|\
-              ACTIONS_*|GH_*|DOCKER_*|\
-              GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG_*|GIT_SSL_CAINFO|\
-              GIT_SSL_CAPATH|NPM_CONFIG_*|\
-              HTTP_PROXY|HTTPS_PROXY|FTP_PROXY|ALL_PROXY|NO_PROXY|http_proxy|https_proxy|ftp_proxy|\
-              all_proxy|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR|CURL_CA_BUNDLE|\
-              REQUESTS_CA_BUNDLE|GCONV_PATH)
-                echo "cache-env: '$key' cannot override runner execution or workflow state" >&2
-                exit 1 ;;
             esac
             cache_env_lines+=("$line")
             docker_env+=(-e "$line")
           done <<< "$CACHE_ENV"
           sweep_cutoff=$(( $(date +%s) - 6 * 60 * 60 ))
+          docker_run_options=()
+          if [[ "${ANONYMOUS_IMAGES:-false}" == true ]]; then
+            CACHE_IMAGE="$(python3 -I "$SERVICE_IMAGE_HELPER" acquire "$CACHE_IMAGE")"
+            docker_run_options=(--pull=never)
+          fi
           if ! stale_listing="$(docker ps -a --filter label=verjson-ci-cache=1 \
               --format '{{.ID}} {{.CreatedAt}}' 2>&1)"; then
             echo "warning: could not list CI cache containers to sweep: $stale_listing" >&2
@@ -4358,7 +4364,7 @@ jobs:
               || echo "warning: could not remove leaked cache container $stale_id" >&2
           done <<< "$stale_listing"
           run_rc=0
-          CONTAINER_ID="$(docker run -d --name "$CONTAINER_NAME" \
+          CONTAINER_ID="$(docker run ${docker_run_options[@]+"${docker_run_options[@]}"} -d --name "$CONTAINER_NAME" \
             --label verjson-ci-cache=1 -p 127.0.0.1::6379 \
             ${docker_env[@]+"${docker_env[@]}"} "$CACHE_IMAGE")" || run_rc=$?
           [ -z "$CONTAINER_ID" ] || echo "container-id=$CONTAINER_ID" >> "$GITHUB_OUTPUT"
@@ -6988,8 +6994,15 @@ jobs:
       - name: Stop cache service
         if: always() && needs.eligibility.outputs.should-run != 'false' && inputs.cache-image != ''
         env:
+          ANONYMOUS_IMAGES: ${{ inputs.anonymous-service-images }}
+          SERVICE_IMAGES_SECRETLESS_MODE: ${{ inputs.secretless-pr || inputs.secretless-trusted-ref }}
+          SERVICE_IMAGE_HELPER: ${{ steps.anonymous-service-images.outputs.directory }}/ci_anonymous_service_images.py
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CONTAINER_ID: ${{ steps.cache-service.outputs.container-id }}
         run: |
+          if [[ "${ANONYMOUS_IMAGES:-false}" == true ]]; then
+            docker() { python3 -I "$SERVICE_IMAGE_HELPER" docker "$@"; }
+          fi
           [ -n "$CONTAINER_ID" ] || exit 0
           if ! rm_out="$(docker rm -f "$CONTAINER_ID" 2>&1)"; then
             grep -Fq 'No such container' <<< "$rm_out" || {
@@ -7007,8 +7020,15 @@ jobs:
         # started, so there is nothing to remove.
         if: always() && needs.eligibility.outputs.should-run != 'false' && inputs.db-image != ''
         env:
+          ANONYMOUS_IMAGES: ${{ inputs.anonymous-service-images }}
+          SERVICE_IMAGES_SECRETLESS_MODE: ${{ inputs.secretless-pr || inputs.secretless-trusted-ref }}
+          SERVICE_IMAGE_HELPER: ${{ steps.anonymous-service-images.outputs.directory }}/ci_anonymous_service_images.py
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
           CONTAINER_ID: ${{ steps.db-service.outputs.container-id }}
         run: |
+          if [[ "${ANONYMOUS_IMAGES:-false}" == true ]]; then
+            docker() { python3 -I "$SERVICE_IMAGE_HELPER" docker "$@"; }
+          fi
           [ -n "$CONTAINER_ID" ] || exit 0
           # A removal failure is not swallowed: with an OS-assigned port a leaked
           # container no longer announces itself by breaking the next job's bind,

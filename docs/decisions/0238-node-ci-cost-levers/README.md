@@ -625,3 +625,35 @@ Use the same explicit daemon for every profile operation: startup, inspection, e
 Hosted observations in [PR #2464](https://github.com/verJSON/.github/pull/2464) showed both reviewed public digests failing their first default/minimal-client acquisition attempts and succeeding with an isolated client. The later default-client AGE pull also succeeded, so caching, ordering and provider timing remain confounders. These observations support testing explicit anonymous acquisition; they do not prove a stable ambient-credential root cause. Delivery still requires exact-head Postgres hosted acceptance and the affected adopter's real CI.
 
 This refinement applies to the fixed public Postgres profiles. Generic `db-image` and `cache-image` behavior is unchanged by this slice; anonymous acquisition for those arbitrary image inputs requires a separate explicit opt-in contract. ADR 0234's hosted-only secretless boundary is unchanged.
+
+## Amendment (2026-12-16) — explicit anonymous generic service image acquisition
+
+Part of [AI#999](https://github.com/verJSON/verjson-ai/issues/999) and
+[AI#1003](https://github.com/verJSON/verjson-ai/issues/1003). The canonical
+`anonymous-service-images` boolean defaults to `false`: generic DB/cache image
+references and the current Docker credentials/context remain unchanged unless
+a caller explicitly opts in. Fixed public Postgres profiles retain their
+separately reviewed anonymous acquisition behavior.
+
+The opt-in requires secretless execution on an actual GitHub-hosted Linux
+runner. Trusted setup stages both helpers from the immutable executing workflow
+SHA and verifies their regular-file shape, bounded bytes and pinned digests.
+Acquisition uses the existing public-image helper, private empty HOME/config,
+and the fixed local daemon. Startup consumes the returned image identity with
+`--pull=never`; health, inspection, port lookup and cleanup use that same daemon.
+A failed pull never falls back to inherited credentials or cached startup. The
+generic service environment validator is extracted unchanged into the trusted
+adapter, retaining Bash parsing and existing diagnostics in both modes. This
+recovers real workflow growth headroom without raising the 390000-byte source
+or output limits. No service means no helper staging or acquisition.
+
+Generated callers opt in through typed per-level inputs using the existing
+`--levels` producer. ArtifactSet profiles already hash those inputs; the missing
+runtime default/environment projection is added so effective-input comparison
+also covers the mode. No duplicate identity field or new generator CLI is added.
+Existing service-backed sharing restrictions remain. Tests verify emitted
+steps, legacy context/argv equivalence, malformed helper refusal, fail-closed
+acquisition and cleanup, producer mode propagation, and runtime identity.
+Hosted implementation qualification remains a delivery gate; earlier canary
+mode correlation and reverse-control success do not establish registry or
+credential causality. No self-hosted qualification or merge authority is granted.

@@ -30,6 +30,8 @@ platform	bash scripts/ci-gate/ci-levels-actionlint.test.sh
 platform	python3 scripts/ci-gate/ci-build-artifacts.test.py
 platform	python3 scripts/ci-gate/ci-postgres-sandbox.test.py
 platform	python3 scripts/ci-gate/ci-public-image-acquisition.test.py
+platform	python3 scripts/ci-gate/node-ci-anonymous-service-images.test.py
+platform	python3 scripts/ci-gate/node-ci-anonymous-service-images-hosted-contract.test.py
 platform	python3 scripts/ci-gate/docker-hosted-acquisition-canary.test.py
 platform	python3 scripts/ci-gate/ci-playwright-system-libraries.test.py
 platform	python3 scripts/ci-gate/ci-postgres-sandbox-hosted-acceptance.test.py

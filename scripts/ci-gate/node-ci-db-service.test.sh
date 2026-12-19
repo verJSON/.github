@@ -15,6 +15,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$here/../.." && pwd)"
 wf="$repo_root/.github/workflows/node-ci.yml"
+export SERVICE_IMAGE_HELPER="$repo_root/scripts/ci_anonymous_service_images.py"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fails=0
@@ -59,6 +60,14 @@ mkdir -p "$tmp/bin"
 cat >"$tmp/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$DOCKER_LOG"
+# Retain the original argv in the log, then parse only supported global options.
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --host|--config) [ "$#" -ge 2 ] || exit 2; shift 2 ;;
+    --host=*|--config=*) shift ;;
+    *) break ;;
+  esac
+done
 case "${1:-}" in
   run)
     # `docker run -d` prints the container ID it assigned. When $DOCKER_NAMES is
@@ -945,6 +954,20 @@ rc=$?
     && ! grep -qF -- 'pg_isready-other' "$tmp/job-glob-payload/docker.log"; } \
   && pass "a glob-shaped db-health-cmd reaches docker exec literally, never pathname-expanded" \
   || fail "db-health-cmd underwent pathname expansion: $(grep -E '^exec ' "$tmp/job-glob-payload/docker.log")"
+
+# Docker global options precede its subcommand; the fixture must not mistake
+# an explicitly selected endpoint/config for an unknown no-op operation.
+global_id="$(env DOCKER_LOG="$tmp/global-options.log" DOCKER_IDSEQ="$tmp/global-options-seq" \
+  DOCKER_LAST_ID="$tmp/global-options-last" "$tmp/bin/docker" \
+  --host unix:///var/run/docker.sock --config "$tmp/config" run --name global-options postgres:17)"
+[[ "$global_id" =~ ^c0ffeeba5e[0123456789]{6}$ ]] \
+  && pass "Docker fixture dispatches run after global endpoint/config options" \
+  || fail "Docker fixture ignored the subcommand after global options"
+if env DOCKER_LOG="$tmp/global-options.log" "$tmp/bin/docker" --host >/dev/null 2>&1; then
+  fail "Docker fixture accepted a global option without its value"
+else
+  pass "Docker fixture rejects a missing global-option value"
+fi
 
 if [ "$fails" -eq 0 ]; then
   echo "All tests passed."

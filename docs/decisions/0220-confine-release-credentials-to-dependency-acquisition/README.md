@@ -216,3 +216,18 @@ The container residual above is narrowed by [ADR 0267](../0267-container-gitlink
 ## 2026-12-17 refinement — preserve ASCII-only timeout validation
 
 The optional build-test timeout in [#2386](https://github.com/verJSON/.github/issues/2386), implemented in [PR #2472](https://github.com/verJSON/.github/pull/2472), follows the existing general character-class rule: zero or a bounded positive integer uses explicitly enumerated ASCII digits before Bash arithmetic. The canonical and generated protected workflows add exactly two reviewed guard sites; the inventory increases by those two entries without changing its classifier or exception list. Existing report-only deferral and early execution guards remain ahead of timeout validation. This restores the established invariant rather than introducing a guard-policy exception.
+
+## 2026-12-17 refinement — retain extracted service validator coverage
+
+[#2471](https://github.com/verJSON/.github/issues/2471) shares the existing service environment validator through a statically registered Bash literal in the anonymous-service Python adapter. The locale scanner parses that declared literal without importing the module, verifies its exact Bash input binding and rejects unsupported rebinding or decorators. This preserves coverage when the four inline database/cache key guards become one shared physical guard. Two immutable helper-staging SHA guards remain in the canonical and generated protected workflows. The complete integrated inventory, including generated release callers, is 576: the prior 577 minus four inline guards plus two staging guards and one registered literal. Guard classifications, existing exception keys and workflow size limits remain unchanged.
+
+## 2026-12-17 refinement — preserve the legacy validator interpreter
+
+Extraction must preserve the workflow-selected Bash for the default legacy
+service route. The trusted workflow passes its executing `$BASH` explicitly;
+service environment data does not select an executable. Anonymous hosted
+validation retains the fixed `/usr/bin/bash` and hosted-Linux boundary. The
+scanner admits only that exact mode-dependent input expression with an explicit,
+unrebound interpreter parameter. This corrects an added executable-location
+prerequisite, without expanding platform support or changing validator semantics,
+classification rules, exception entries or the measured 576-guard inventory.
