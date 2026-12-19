@@ -21,8 +21,10 @@ expect() { if [ "$RC" -eq "$2" ] && grep -qF -- "$3" <<<"$OUT"; then pass "$1"; 
 
 export RULES='[{"type":"workflows"},{"type":"required_status_checks"},{"type":"deletion"},{"type":"non_fast_forward"}]'
 run; expect "modelled and push-only rule kinds are admitted" 0 ""
-export RULES='[]'
-run; expect "an ungoverned branch is admitted" 0 ""
+for body in '[]' '' 'null' 'false' '{"message":"x"}'; do
+  export RULES="$body"
+  run; expect "an empty or malformed rules response ($body) is unanswered" 3 "are empty or malformed"
+done
 for kind in pull_request merge_queue required_signatures required_deployments code_scanning commit_message_pattern update; do
   export RULES="[{\"type\":\"required_status_checks\"},{\"type\":\"$kind\"}]"
   run; expect "a $kind rule refuses the bypassing merge" 1 "rule kinds the merge admission assertion does not evaluate ($kind)"
@@ -35,8 +37,6 @@ export RULES='[{"type":"required_status_checks","parameters":{"strict_required_s
 run; expect "a non-boolean strict policy is unanswered" 3 "malformed"
 export RULES='[{"type":7}]'
 run; expect "a non-string rule kind refuses" 1 "(malformed)"
-export RULES='{"message":"x"}'
-run; expect "a non-array rules response is unanswered" 3 "malformed"
 export RULES='[]' FAIL_RULES=1
 run; expect "an unreadable rules response is unanswered" 3 "could not read the effective rules"
 unset FAIL_RULES

@@ -20,8 +20,15 @@ readonly ADMITTED='["required_status_checks","workflows","deletion","non_fast_fo
 
 # PATH segment: encode with @uri alone, so a branch name cannot re-address the endpoint.
 branch_path="$(jq -rn --arg branch "$DEFAULT_BRANCH" '$branch | @uri')"
-rules="$(gh api --paginate "repos/$TARGET_REPO/rules/branches/$branch_path?per_page=100" | jq -s 'add // []')" || {
+# Keep the response shape: an empty body or a null page is not an empty rule list. The
+# merge admission assertion already refuses a ref with no rules, so an empty list here
+# means the two reads disagree, which is unanswered too.
+pages="$(gh api --paginate "repos/$TARGET_REPO/rules/branches/$branch_path?per_page=100")" || {
   echo "::error::could not read the effective rules of $TARGET_REPO $DEFAULT_BRANCH"; exit 3;
+}
+rules="$(jq -cse 'if length > 0 and all(.[]; type == "array") then add else error("malformed") end
+    | if length > 0 then . else error("empty") end' <<<"$pages")" || {
+  echo "::error::the effective rules of $TARGET_REPO $DEFAULT_BRANCH are empty or malformed"; exit 3;
 }
 # A strict required_status_checks rule (branch must be up to date) is a constraint the
 # assertion does not evaluate either, so it is out of scope too; a policy that is not a
