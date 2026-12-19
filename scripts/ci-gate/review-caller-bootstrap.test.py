@@ -118,7 +118,9 @@ GATE_COMPOSED = "ae70e4ef0a70fa446fc6583a2473f2b4e68eac36"
 GATE_PRECOMPOSED = "e7db320ec8c63d36678623849f53b9fd88b1b0cb"
 LABEL_SPLIT = "0f8aead1065df13ef8cf232f7f2527c7d35da8a1"
 PRIVILEGED_TEMPLATE = "0bc98a81b6f42744d23ec1cc9af8e7053d324bf8"
-TEMPLATE_BOUNDARIES = (GATE_GUARD, GATE_COMPOSED, GATE_PRECOMPOSED, LABEL_SPLIT, PRIVILEGED_TEMPLATE)
+# The privileged and retry callers' statuses epoch (ADR 0521).
+PRIVILEGED_STATUSES = "b83a131a644eaf6d352e121645527e5b4b5bc358"
+TEMPLATE_BOUNDARIES = (GATE_GUARD, GATE_COMPOSED, GATE_PRECOMPOSED, LABEL_SPLIT, PRIVILEGED_TEMPLATE, PRIVILEGED_STATUSES)
 # Ancestors verified with git merge-base --is-ancestor against those commits.
 STALE_TEMPLATE_ANCESTORS = {GATE_PRECOMPOSED, PRIVILEGED_TEMPLATE}
 RUNNER_TEMPLATE_ANCESTORS = {GATE_PRECOMPOSED, GATE_COMPOSED, LABEL_SPLIT, PRIVILEGED_TEMPLATE}
@@ -911,13 +913,13 @@ def ineligible_cases() -> list[tuple[str, Consumer, tuple[str, str] | None]]:
     edited_privileged = wedged(STALE, STALE_TEMPLATE_ANCESTORS)
     edited_privileged.head[PRIVILEGED_CALLER] = run_generator(None, "gen-privileged-merge-caller.sh", [CONTRACT, OTHER_CHECKS])
     add("a privileged merge caller whose required checks change is not a bootstrap", edited_privileged,
-        ("require(before == render_privileged(stale, checks, labels) and after == render_privileged(contract, checks, labels), reason)",
+        ("require(before == render_privileged(stale, checks, labels, epoch_base) and after == render_privileged(contract, checks, labels, epoch_head), reason)",
          "require(True, reason)"))
     edited_retry = wedged(STALE, STALE_TEMPLATE_ANCESTORS)
     edited_retry.head[RETRY_CALLER] = run_generator(
         None, "gen-privileged-merge-caller.sh", [CONTRACT, "--retry", OTHER_RETRY_NAMES, CHECKS])
     add("a promotion retry caller whose workflow names change is not a bootstrap", edited_retry,
-        ("require(before == render_retry(stale, names, checks) and after == render_retry(contract, names, checks), reason)",
+        ("require(before == render_retry(stale, names, checks, epoch_base) and after == render_retry(contract, names, checks, epoch_head), reason)",
          "require(True, reason)"))
     future_template = Consumer()
     future_template.base[GATE_CALLER] = run_generator(None, "gen-gate-rearm-caller.sh", [STALE])
@@ -1208,14 +1210,19 @@ def main() -> int:
             report(rendered.returncode == 0 and rendered_bytes(["render-label", epoch, CONTRACT]) == expected,
                    f"the embedded label re-arm template matches the {epoch} generator")
         privileged_args = [CONTRACT, CHECKS, '["self-hosted"]']
-        report(rendered.returncode == 0 and rendered_bytes(["render-privileged", *privileged_args])
-               == run_generator(None, "gen-privileged-merge-caller.sh", privileged_args)
+        report(rendered.returncode == 0 and rendered_bytes(["render-privileged", "statuses", *privileged_args])
+               == run_generator(None, "gen-privileged-merge-caller.sh", privileged_args),
+               "the embedded statuses-epoch privileged merge template matches the generator")
+        report(rendered.returncode == 0 and rendered_bytes(["render-privileged", "base", *privileged_args])
                == run_generator(STALE, "gen-privileged-merge-caller.sh", [STALE, CHECKS, '["self-hosted"]']).replace(STALE.encode(), CONTRACT.encode()),
-               "the embedded privileged merge template matches the generator and the stale-pin template")
+               "the embedded base-epoch privileged merge template matches the stale-pin generator")
         retry_args = [CONTRACT, "--retry", '["My CI"]', CHECKS]
-        report(rendered.returncode == 0 and rendered_bytes(["render-retry", CONTRACT, '["My CI"]', CHECKS])
+        report(rendered.returncode == 0 and rendered_bytes(["render-retry", "statuses", CONTRACT, '["My CI"]', CHECKS])
                == run_generator(None, "gen-privileged-merge-caller.sh", retry_args),
-               "the embedded promotion retry template matches the generator")
+               "the embedded statuses-epoch promotion retry template matches the generator")
+        report(rendered.returncode == 0 and rendered_bytes(["render-retry", "base", CONTRACT, '["My CI"]', CHECKS])
+               == run_generator(STALE, "gen-privileged-merge-caller.sh", [STALE, "--retry", '["My CI"]', CHECKS]).replace(STALE.encode(), CONTRACT.encode()),
+               "the embedded base-epoch promotion retry template matches the stale-pin generator")
         for bad in (("2026-02-30", "1696", STALE, CONTRACT), ("2026-10-13", "ABCDEF", STALE, CONTRACT),
                     ("2026-10-13", "0", STALE, CONTRACT), ("2026-10-13", "1696", STALE, STALE)):
             generated = subprocess.run(["bash", str(FRAGMENT_GENERATOR), *bad], capture_output=True)

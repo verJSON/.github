@@ -12,7 +12,10 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0525](0525-dotgithub-2520-terminal-merge-restore-delta-2-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) second delta board (verJSON/.github#2520) |
+| [0524](0524-dotgithub-2520-terminal-merge-restore-delta-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) delta board (verJSON/.github#2520) |
 | [0522](0522-dotgithub-2520-terminal-merge-restore-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) board (verJSON/.github#2520) |
+| [0521](0521-restore-terminal-merge-behind-non-bypass-admission/README.md) | 2026-12-18 | Restore the terminal merge behind non-bypass admission |
 | [0520](0520-editor-598-table-edits-take-the-full-path-arb/README.md) | 2026-12-19 | Archive the a table edit earns no single-paragraph analysis board (verjson-editor#617) |
 | [0519](0519-editor-601-keystroke-p95-confidence-band-arb/README.md) | 2026-12-19 | Archive the keystroke gate reports a p95 confidence band, reporting only (ADR 0064) board (verjson-editor#616) |
 | [0518](0518-editor-615-renovate-vite-docx-arb/README.md) | 2026-12-19 | Archive the vite ^8.4.4 and docx ^9.18.0 Renovate batch board (verjson-editor#615) |
