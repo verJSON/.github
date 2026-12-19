@@ -174,16 +174,26 @@ select_preceding_citation() {
   # whose body is not the canonical citation marker so an intervening note cannot
   # hide a lower-id valid citation (#2184 / Bugbot).
   local reviews_json="$1" rid rlogin role attempts=0 body
+  local -A seen_role=()
   while IFS=$'\t' read -r rid rlogin body; do
     [ -n "$rid" ] || continue
-    attempts=$((attempts + 1))
-    [ "$attempts" -le "$MAX_CANDIDATE_LOOKUPS" ] || return 1
+    # Only citation-shaped rows cost a permission lookup, so only they count toward the
+    # cap: a flood of other COMMENTED reviews cannot push a valid citation out of reach.
     [[ "$body" =~ $citation_re ]] || continue
-    role="$(gh api "repos/$TARGET_REPO/collaborators/$rlogin/permission" \
-      --jq '.role_name // ""')" || {
-      echo "::error::could not read the repository permission of $rlogin on $TARGET_REPO" >&2
-      return 3
-    }
+    # Each author costs one lookup however many rows they post, so the cap counts distinct
+    # authors: one account cannot exhaust it to hide a valid citation.
+    if [ -n "${seen_role[$rlogin]+x}" ]; then
+      role="${seen_role[$rlogin]}"
+    else
+      attempts=$((attempts + 1))
+      [ "$attempts" -le "$MAX_CANDIDATE_LOOKUPS" ] || return 1
+      role="$(gh api "repos/$TARGET_REPO/collaborators/$rlogin/permission" \
+        --jq '.role_name // ""')" || {
+        echo "::error::could not read the repository permission of $rlogin on $TARGET_REPO" >&2
+        return 3
+      }
+      seen_role[$rlogin]="$role"
+    fi
     case "$role" in
       admin|maintain)
         printf '%s\t%s\t%s\n' "$rid" "$rlogin" "$body"
@@ -336,7 +346,7 @@ archive_path="${BASH_REMATCH[5]}"
 archive_repo_cf="$(printf '%s' "$archive_repo" | tr '[:upper:]' '[:lower:]')"
 [ "$archive_repo_cf" = "verjson/.github" ] \
   || { echo "::error::arb-consensus archive locator must name verJSON/.github, not $archive_repo"; exit 1; }
-[[ "$archive_path" == docs/decisions/*/arb-record.md ]] \
+[[ "$archive_path" =~ ^docs/decisions/[A-Za-z0-9._-]+/arb-record\.md$ ]] \
   || { echo "::error::arb-consensus archive path must be docs/decisions/<adr>/arb-record.md"; exit 1; }
 
 # Fail closed: recompute SHA-256 over the archive's canonical-slate-json fence
@@ -357,6 +367,100 @@ IFS=$'\t' read -r computed_digest archived_run_id <<<"$slate_verify_out"
   || { echo "::error::arb-consensus archive run_id $archived_run_id does not match citation run id $run_id"; exit 1; }
 [ "$computed_digest" = "$slate_digest" ] \
   || { echo "::error::arb-consensus archive slate digest $computed_digest does not match citation digest $slate_digest"; exit 1; }
+
+# The archived board must have approved this pull request at this head (ADR 0521).
+# Digest and run id prove only which record is cited; without this binding any approving
+# record on main could be replayed on an unrelated pull request. The slate names its
+# subject either as heads {"owner/repo#n": sha} or as pr "owner/repo#n" with head sha.
+# Every verdict field the slate carries must approve; a field this check does not know
+# is not consulted, but a known one that disagrees refuses.
+approval="$(python3 -c '
+import json, re, sys
+text, repo, pr, head = sys.stdin.read(), sys.argv[1], sys.argv[2], sys.argv[3]
+match = re.search(r"^[ \t]*```canonical-slate-json\r?\n(.*?)^[ \t]*```", text, re.M | re.S)
+slate = json.loads(match.group(1).rstrip("\n").rstrip("\r"))
+subject = f"{repo}#{pr}".lower()
+approving = {"APPROVED", "APPROVED_WITH_CONSTRAINTS", "ESCALATED_THEN_OWNER_APPROVED"}
+def refuse(reason):
+    print(reason); sys.exit(0)
+if slate.get("status") not in approving:
+    refuse("slate status %r is not an approving board outcome" % (slate.get("status"),))
+for field, ok in (("merge_decision", {"APPROVED", "APPROVED_AT_EXACT_HEAD"}),
+                  ("ledger_status", approving), ("board_status", approving)):
+    if field in slate and slate[field] not in ok:
+        refuse(f"slate {field} {slate[field]!r} does not approve a merge")
+if "board_consensus" in slate and slate["board_consensus"] is not True:
+    refuse("slate board_consensus is not true")
+if "validator_status" in slate and slate["validator_status"] != "APPROVED":
+    refuse("slate validator_status %r is not APPROVED" % (slate["validator_status"],))
+if "run_state_verified" in slate and slate["run_state_verified"] is not True:
+    refuse("slate run_state_verified is not true")
+if "supermajority_met" in slate and slate["supermajority_met"] is not True:
+    refuse("slate supermajority_met is not true")
+next_ok = {"RUN_VERIFICATION", "MERGE_GATES", "MERGE_UNDER_PLATFORM_GATES_THEN_ROLLOUT", "NONE"}
+if "next_action" in slate and slate["next_action"] not in next_ok:
+    refuse("slate next_action %r does not lead to a merge" % (slate["next_action"],))
+subject_ok = {"APPROVED", "APPROVED_AT_EXACT_HEAD", "MAY_MERGE_AT_PINNED_HEAD_SUBJECT_TO_PLATFORM_GATES"}
+subjects = slate.get("subjects", [])
+if not isinstance(subjects, list):
+    refuse("slate subjects is not a list")
+for entry in subjects:
+    if not isinstance(entry, dict):
+        refuse("slate subjects carries a non-object entry")
+    if "merge_decision" in entry and entry["merge_decision"] not in subject_ok:
+        refuse("a slate subject records merge_decision %r" % (entry["merge_decision"],))
+    if "decision" in entry and entry["decision"] not in {"eligible", "conditionally_eligible"}:
+        refuse("a slate subject records decision %r" % (entry["decision"],))
+# delivery_conditions_clear and custody describe delivery readiness after the merge, which
+# an architecture approval does not establish; they do not gate the merge (ADR 0521).
+if "kind_a_blocking" in slate and slate["kind_a_blocking"] != []:
+    refuse("slate kind_a_blocking is not empty")
+heads = slate.get("heads")
+bound = []
+if isinstance(heads, dict):
+    bound = [v for k, v in heads.items() if isinstance(k, str) and k.lower() == subject]
+elif isinstance(slate.get("pr"), str) and slate["pr"].lower() == subject:
+    bound = [slate.get("head")]
+if len(bound) != 1:
+    refuse(f"the archived slate does not name {repo}#{pr} as its subject")
+if bound[0] != head:
+    refuse(f"the archived slate approves {repo}#{pr} at {bound[0]!r}, not {head}")
+print("ok")
+' "$TARGET_REPO" "$PR_NUMBER" "$EXPECTED_HEAD_SHA" <<<"$archive_text")" || {
+  echo "::error::arb-consensus archive slate approval could not be evaluated"; exit 1;
+}
+[ "$approval" = ok ] || { echo "::error::arb-consensus $approval"; exit 1; }
+
+# The archive must be on main, not only on a branch (#2283): a self-consistent record
+# pushed to any branch would otherwise satisfy this check. Resolve the branch tip first,
+# so a tag named main cannot stand in for it; compare/<archive>...<tip> is "ahead" or
+# "identical" exactly when the archive commit is an ancestor of that tip.
+[[ "$archive_sha" =~ ^[0-9a-f]{40}$ ]] \
+  || { echo "::error::arb-consensus archive commit $archive_sha is not a 40-hex object name"; exit 1; }
+main_sha="$(gh api "repos/$archive_repo/git/ref/heads/main" --jq '.object.sha')" || {
+  echo "::error::could not read the main branch of $archive_repo"
+  exit 3
+}
+[[ "$main_sha" =~ ^[0-9a-f]{40}$ ]] \
+  || { echo "::error::the main branch of $archive_repo did not resolve to a 40-hex commit"; exit 3; }
+reach="$(gh api "repos/$archive_repo/compare/$archive_sha...$main_sha" --jq '.status')" || {
+  echo "::error::could not compare arb-consensus archive $archive_sha with $archive_repo main"
+  exit 3
+}
+case "$reach" in
+  ahead|identical) ;;
+  *) echo "::error::arb-consensus archive $archive_sha is not reachable from $archive_repo main ($reach)"; exit 1 ;;
+esac
+# Reachability alone admits a record that a merged branch added and then removed, or one
+# later corrected on main. The record must be present with the same content at the main
+# tip; a record absent there cannot be read, which leaves Gate R unanswered (exit 3).
+tip_text="$(read_record_text "$archive_repo" "$main_sha" "$archive_path")" || {
+  status=$?
+  echo "::error::$tip_text at the main tip"
+  exit "$status"
+}
+[ "$tip_text" = "$archive_text" ] \
+  || { echo "::error::arb-consensus archive $archive_path differs at the $archive_repo main tip from the cited commit $archive_sha"; exit 1; }
 
 # Re-fetch the citation review to prove it was not edited after listing.
 live="$(gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$citation_id")" || {

@@ -1,7 +1,7 @@
 # 0249 — Temporarily hold autonomous terminal merges
 
 - **Date:** 2026-10-29
-- **Status:** Accepted
+- **Status:** Accepted; superseded by [ADR 0521](../0521-restore-terminal-merge-behind-non-bypass-admission/README.md) (2026-12-18), which lifts the hold
 - **Issue:** [#1945](https://github.com/verJSON/.github/issues/1945)
 - **Category:** merge authorization and protected-branch authority
 

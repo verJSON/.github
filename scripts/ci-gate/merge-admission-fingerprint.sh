@@ -112,6 +112,51 @@ while IFS= read -r login; do
   cat "$work/record" >>"$work/permissions"
 done <"$work/logins"
 
+# Gate R's citation reads the cited record at the verJSON/.github main tip (ADR 0521): a
+# record corrected, removed or newly landed on main changes the verdict without any event
+# to this pull request. Record each cited path's blob at main, or its absence; an
+# unrelated push to main leaves these unchanged.
+: >"$work/archives"
+archive_main=""
+jq -r --arg head "$head_sha" --slurpfile perms "$work/permissions" '
+    # Only what the citation can read: exact-head COMMENTED reviews by a current admin or
+    # maintain user, so unprivileged reviews cannot inflate these reads.
+    .reviews[]
+    | select(.commit_id == $head and .state == "COMMENTED" and .user.type? == "User")
+    | select(.user.login as $l | $perms | any(.login == $l and (.role_name == "admin" or .role_name == "maintain")))
+    | (.body // "") | gsub("^\\s+|\\s+$"; "")
+    | capture("^<!-- arb-consensus:v1 run:[^ ]+ slate:[0-9a-f]{64} archive:(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)@[0-9a-f]{40}:(?<path>[A-Za-z0-9._/-]+) -->$")?
+    | select((.repo | ascii_downcase) == "verjson/.github")
+    | select(.path | test("^docs/decisions/[A-Za-z0-9._-]+/arb-record\\.md$")) | .path' "$work/reviews" | sort -u >"$work/archive_paths" \
+  || unreadable "the cited archives"
+[ "$(wc -l <"$work/archive_paths")" -le 20 ] || unreadable "more cited archives than the citation's lookup cap"
+while IFS= read -r archive_path; do
+  # Only the shape the citation accepts is read; the citation refuses any other path
+  # without reading main, so it is no input (and a stray review cannot disable this).
+  [[ "$archive_path" =~ ^docs/decisions/[A-Za-z0-9._-]+/arb-record\.md$ && "$archive_path" != *..* ]] || continue
+  if [ -z "$archive_main" ]; then
+    # The branch tip, as the citation resolves it, so a tag named main cannot stand in.
+    gh api "repos/verJSON/.github/git/ref/heads/main" </dev/null >"$work/main_ref" \
+      || unreadable "could not read the verJSON/.github main tip"
+    archive_main="$(jq -r 'if type == "object" and (.object.sha | type) == "string" then .object.sha else "" end' "$work/main_ref")" \
+      || unreadable "the verJSON/.github main tip is malformed"
+    [[ "$archive_main" =~ ^[0-9a-f]{40}$ ]] || unreadable "the verJSON/.github main tip is malformed"
+  fi
+  [[ "$archive_main" =~ ^[0-9a-f]{40}$ ]] || { unreadable "the verJSON/.github main tip is malformed"; exit 1; }
+  if gh api "repos/verJSON/.github/contents/$archive_path?ref=$archive_main" </dev/null >"$work/archive" 2>"$work/archive.err"; then
+    # The citation also refuses a record served at another path (a symlink) or as a non-file.
+    jq -ce --arg p "$archive_path" 'if type == "object" and (.sha | type) == "string"
+        then {path: $p, blob: .sha, served: .path, type: .type}
+        else error("malformed") end' "$work/archive" >"$work/record" && [ -s "$work/record" ] \
+      || unreadable "the cited archive $archive_path is malformed"
+  elif grep -q 'HTTP 404' "$work/archive.err"; then
+    jq -cn --arg p "$archive_path" '{path: $p, blob: null}' >"$work/record"
+  else
+    unreadable "could not read the cited archive $archive_path"
+  fi
+  cat "$work/record" >>"$work/archives"
+done <"$work/archive_paths"
+
 # Every evaluation posts a new merge-admission check as the bound App, so those are the
 # producer's own output and not an input. Exactly the checks the assertion sets aside are
 # dropped, normalized as it normalizes them: the bound App's merge-admission checks still in
@@ -163,10 +208,11 @@ jq -cnS --arg contract "$contract" --arg head "$head_sha" \
   --slurpfile pulls "$work/pulls" --slurpfile reviews "$work/reviews" --slurpfile files "$work/files" \
   --slurpfile permissions "$work/permissions" --slurpfile check_runs "$work/check_runs" \
   --slurpfile statuses "$work/statuses" --slurpfile runs "$work/runs" \
-  --slurpfile rules "$work/rules" --slurpfile rulesets "$work/rulesets" \
+  --slurpfile rules "$work/rules" --slurpfile rulesets "$work/rulesets" --slurpfile archives "$work/archives" \
   '{version: 1, contract: $contract, head: $head, pulls: $pulls, reviews: $reviews, files: $files,
     permissions: ($permissions | sort_by(.login)), check_runs: $check_runs[0],
-    statuses: $statuses[0], runs: $runs[0], rules: $rules, rulesets: ($rulesets | sort_by(.id))}' \
+    statuses: $statuses[0], runs: $runs[0], rules: $rules, rulesets: ($rulesets | sort_by(.id)),
+    archives: ($archives | sort_by(.path))}' \
   >"$work/document" || unreadable "the fingerprint document could not be built"
 digest="$(sha256sum "$work/document" | cut -c1-64)" || unreadable "the fingerprint document could not be hashed"
 [[ "$digest" =~ ^[0123456789abcdef]{64}$ ]] || unreadable "the digest is malformed"

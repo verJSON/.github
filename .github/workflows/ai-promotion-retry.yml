@@ -186,6 +186,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
+      statuses: read
     uses: ./.github/workflows/ai-privileged-merge.yml
     secrets: inherit
     with:

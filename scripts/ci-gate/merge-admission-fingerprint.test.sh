@@ -37,6 +37,7 @@ printf '%s\n' "$path" >>"$CALLS"
 [ -z "${FAIL_PATH:-}" ] || [[ "$path" != *"$FAIL_PATH"* ]] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
 key="$(printf '%s' "$path" | tr '/?&=' '____')"
 [ -f "$FIX/$key" ] || { echo "gh: unstubbed call: $*" >&2; exit 1; }
+[ "$(cat "$FIX/$key")" != __404__ ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 cat "$FIX/$key"
 GH
 chmod +x "$tmp/bin/gh"
@@ -369,6 +370,56 @@ else
   fail "a check-run inventory larger than one argument is fingerprinted whole (rc=$RC, output: $OUT, stderr: ${ERR:0:300})"
 fi
 
+# --- the cited record's blob at main is an input (ADR 0521) ----------------------------------------
+# A record corrected, removed or newly landed on main changes Gate R's answer without an event
+# to the pull request, so it must change the digest; a missing record is a recorded absence.
+cite_seed() {
+  seed
+  citation="<!-- arb-consensus:v1 run:arb-x slate:$(printf 'a%.0s' {1..64}) archive:verJSON/.github@$(printf 'c%.0s' {1..40}):docs/decisions/0600-x-arb/arb-record.md -->"
+  fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(jq -nc --arg b "$citation" --arg h "$HEAD_SHA" '[{id:5000,state:"COMMENTED",commit_id:$h,body:$b,user:{login:"bob",type:"User"}},{id:5001,state:"COMMENTED",commit_id:$h,body:"receipt",user:{login:"bob",type:"User"}}]')"
+  local blob='{"sha":"1111111111111111111111111111111111111111"}'
+  [ "$#" -eq 0 ] || blob="$1"
+  fixture "repos/verJSON/.github/git/ref/heads/main" '{"object":{"sha":"4444444444444444444444444444444444444444","type":"commit"}}'
+  fixture "repos/verJSON/.github/contents/docs/decisions/0600-x-arb/arb-record.md?ref=4444444444444444444444444444444444444444" "$blob"
+}
+cite_seed; run "$REPO" "$HEAD_SHA" "$PR"; cited="$OUT" cited_rc="$RC"
+cite_seed '{"sha":"2222222222222222222222222222222222222222"}'; run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$cited_rc" -eq 0 ] && [ "$RC" -eq 0 ] && [ "$OUT" != "$cited" ]; then
+  pass "a cited record changed on main changes the digest"
+else fail "a cited record changed on main changes the digest (rc=$cited_rc/$RC, stderr: $ERR)"; fi
+cite_seed __404__; run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 0 ] && [[ "$OUT" =~ ^[0123456789abcdef]{64}$ ]] && [ "$OUT" != "$cited" ]; then
+  pass "a cited record absent from main is a recorded absence that changes the digest"
+else fail "a cited record absent from main is a recorded absence (rc=$RC, stderr: $ERR)"; fi
+cite_seed; export FAIL_PATH="contents/docs/decisions/0600-x-arb"; run "$REPO" "$HEAD_SHA" "$PR"; unset FAIL_PATH
+if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "could not read the cited archive" <<<"$ERR"; then
+  pass "an unreadable cited record leaves the head unfingerprinted"
+else fail "an unreadable cited record leaves the head unfingerprinted (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+cite_seed
+fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(jq -nc --arg h "$HEAD_SHA" --arg b "<!-- arb-consensus:v1 run:arb-x slate:$(printf 'a%.0s' {1..64}) archive:verJSON/.github@$(printf 'c%.0s' {1..40}):docs/decisions/0600-x/sub/arb-record.md -->" '[{id:5000,state:"COMMENTED",commit_id:$h,body:$b,user:{login:"bob",type:"User"}}]')"
+run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 0 ] && [[ "$OUT" =~ ^[0123456789abcdef]{64}$ ]] && ! grep -q 'contents/docs/decisions/0600-x/sub' "$CALLS"; then
+  pass "a cited path outside the admitted shape is no input and does not disable the fingerprint"
+else fail "a cited path outside the admitted shape (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+cite_seed
+fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(jq -nc --arg h "$HEAD_SHA" --arg b "<!-- arb-consensus:v1 run:arb-x slate:$(printf 'a%.0s' {1..64}) archive:verJSON/.github@$(printf 'c%.0s' {1..40}):docs/decisions/0602-z-arb/arb-record.md -->" '[{id:5000,state:"COMMENTED",commit_id:$h,body:$b,user:{login:"mallory",type:"User"}},{id:5001,state:"COMMENTED",commit_id:$h,body:"receipt",user:{login:"bob",type:"User"}}]')"
+fixture "repos/$REPO/collaborators/mallory/permission" '{"permission":"read","role_name":"read"}'
+run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 0 ] && ! grep -q 'contents/docs/decisions/0602-z-arb' "$CALLS"; then
+  pass "an unprivileged citation-shaped review costs no archive read"
+else fail "an unprivileged citation-shaped review costs no archive read (rc=$RC, stderr: $ERR)"; fi
+cite_seed '{"sha":"1111111111111111111111111111111111111111","path":"docs/decisions/0601-y-arb/arb-record.md","type":"file"}'
+run "$REPO" "$HEAD_SHA" "$PR"
+cite_seed '{"sha":"1111111111111111111111111111111111111111","path":"docs/decisions/0600-x-arb/arb-record.md","type":"file"}'
+served="$OUT"; run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 0 ] && [ "$OUT" != "$served" ]; then
+  pass "a cited record served at another path with the same blob changes the digest"
+else fail "a cited record served at another path (rc=$RC, stderr: $ERR)"; fi
+cite_seed; fixture "repos/verJSON/.github/git/ref/heads/main" '{"object":{}}'; run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "main tip is malformed" <<<"$ERR"; then
+  pass "a malformed verJSON/.github main tip leaves the head unfingerprinted"
+else fail "a malformed verJSON/.github main tip (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+
 # --- every read of the evaluation is accounted for -------------------------------------------------
 # The sweep's skip is sound only while the digest covers everything the assertion reads, so a
 # new REST read in the assertion or its verifiers fails here until it is fingerprinted or shown
@@ -381,7 +432,9 @@ repos/{}/check-runs/{}/annotations~annotations are appended through a check run'
 repos/{}/collaborators/{}/permission~fingerprinted for every reviewing user
 repos/{}/commits/{}/check-runs~fingerprinted
 repos/{}/commits/{}/status~fingerprinted
-repos/{}/contents/{}~read only at a 40-hex ref, which is immutable
+repos/{}/compare/{}...{}~the cited record's blob at main is fingerprinted, so a cited archive that lands on main changes the digest
+repos/{}/git/ref/heads/main~resolves the main tip the comparison and the tip read use; the cited record's blob at main is fingerprinted
+repos/{}/contents/{}~read at a 40-hex ref; at the main tip, the cited record's blob at main is fingerprinted
 repos/{}/git/trees/{}~read only at the exact head, which is immutable
 repos/{}/pulls/{}/files~fingerprinted
 repos/{}/pulls/{}/reviews~fingerprinted

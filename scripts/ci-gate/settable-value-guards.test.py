@@ -50,8 +50,9 @@ NON_ASCII_PROBES = ("\u00e9", "\uff41", "\uff21", "\u0663", "\uff13", "\u00a0")
 # The stated-head release preview adds the head and selector-digest guards (#2064).
 # The digest-verified privileged helper handoff (#1875) adds three ASCII guards
 # in each workflow: one downloaded-helper digest and two verified-copy digests.
-# The terminal hold removes the merge App client-ID and successful-merge
-# artifact-ID guards along with their credential and cleanup paths (#1956).
+# The terminal hold removed the merge App client-ID and successful-merge
+# artifact-ID guards along with their credential and cleanup paths (#1956);
+# restoring the admitted terminal merge (ADR 0521) adds them back.
 # The agent delivery claim dispatcher (#2191) adds three canonical ASCII
 # guards on repository, pull_request number, and head_sha.
 # Shapes the scanner cannot judge, each with the reason it is safe.
@@ -60,7 +61,7 @@ NON_ASCII_PROBES = ("\u00e9", "\uff41", "\uff21", "\u0663", "\uff13", "\u00a0")
 # key and fails, and an entry that no longer matches a guard fails too.
 # The build-test timeout override (#2386) adds one enumerated ASCII guard
 # in each of the canonical and generated protected Node workflows.
-GUARD_COUNT = 577
+GUARD_COUNT = 579
 REASON_C = "CONTRACT_REF is the contract SHA the generator validated as 40 lowercase hex and embedded. "
 REASON_A = "accepted is generated_set_check argument 5; every call's literal argument is itself scanned as an argument guard. "
 REASON_P = "consumer_pattern is stamp_before argument 2; every call's literal argument is itself scanned as an argument guard. "

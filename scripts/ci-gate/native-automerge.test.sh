@@ -19,6 +19,9 @@ steps = document["jobs"]["privileged_merge"]["steps"]
 names = [
     "Authorize terminal merge from trusted metadata",
     "Revalidate independent review receipt",
+    "Merge the authorized head",
+    "Confirm terminal merge state",
+    "Export terminal merge cleanup receipt",
 ]
 for name in names:
     matches = [step for step in steps if step.get("name") == name]
@@ -44,6 +47,21 @@ printf '8001\n' >"$ARM_RECEIPT_ARTIFACT_ID_FILE"
 exit "${VERIFY_RC:-0}"
 SH
 chmod 0644 "$tmp/run/.gate-trust/scripts/ci-gate/verify-arm-receipt.sh"
+# Stand-in for the rule-kind scope check (terminal-rule-scope.test.sh exercises it).
+cat >"$tmp/run/.gate-trust/scripts/ci-gate/terminal-rule-scope.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'terminal-rule-scope %s\n' "$*" >>"$CALLS"
+[ "${RULE_SCOPE_RC:-0}" -eq 0 ] || echo "::error::rule kinds the merge admission assertion does not evaluate"
+exit "${RULE_SCOPE_RC:-0}"
+SH
+# Stand-in for the merge admission assertion, which its own suites exercise; the
+# promotion must refuse unless it prints true (ADR 0521, ADR 0269).
+cat >"$tmp/run/.gate-trust/scripts/assert-mergeable-head.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'assert-mergeable-head %s\n' "$*" >>"$CALLS"
+[ "${ADMISSION_RC:-0}" -ne 0 ] || printf '%s\n' "${ADMISSION_OUT:-true}"
+exit "${ADMISSION_RC:-0}"
+SH
 cp "$root/scripts/ci-gate/review-policy-envelope.py" "$tmp/run/.gate-trust/scripts/ci-gate/review-policy-envelope.py"
 cp "$root/scripts/ci-gate/terminal-merge.sh" "$tmp/run/.gate-trust/scripts/ci-gate/terminal-merge.sh"
 cp "$root/scripts/ci-gate/independent-review-receipt.sh" "$tmp/run/.gate-trust/scripts/ci-gate/independent-review-receipt.sh"
@@ -64,6 +82,9 @@ case "$*" in
   *"actions/runs/7002"*) cat "$CI_RUN_FILE" ;;
   *"contents/.github/workflows/actions-ci.yml?ref=$EXPECTED_HEAD_SHA"*) printf '%s\n' "$WORKFLOW_BLOB_HEAD" ;;
   *"contents/.github/workflows/actions-ci.yml?ref=main"*) printf '%s\n' "$WORKFLOW_BLOB_TRUSTED" ;;
+  # The citation verifier requires the archive commit to be reachable from main (#2283).
+  *"repos/verJSON/.github/git/ref/heads/main --jq .object.sha"*) printf '%s\n' 4444444444444444444444444444444444444444 ;;
+  *"repos/verJSON/.github/compare/"*"...4444444444444444444444444444444444444444 --jq .status"*) printf '%s\n' "${ARCHIVE_REACH:-ahead}" ;;
   *"repos/"*"/contents/"*)
     # ARB chair/ledger archive for Gate R citation verification (#2184).
     # Like GitHub, the file answers with its own type and path.
@@ -163,8 +184,9 @@ write_base() {
   jq -nc --arg head "$EXPECTED_HEAD_SHA" \
     '{id:9001,name:"AI review authorization",head_sha:$head,status:"completed",conclusion:"success",app:{id:15368,slug:"github-actions"}}' >"$CHECK_FILE"
   ARB_RUN=arb-test-2026-11-17
-  ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" \
-    '{issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
+  # The slate names this pull request and head as its subject (ADR 0521).
+  ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" --arg key "$TARGET_REPO#$PR_NUMBER" --arg head "$EXPECTED_HEAD_SHA" \
+    '{heads:{($key):$head},issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
   ARB_SLATE="$(printf '%s' "$ARB_SLATE_JSON" | sha256sum | awk '{print $1}')"
   ARB_ARCHIVE_REPO=verJSON/.github
   ARB_ARCHIVE_SHA=ee9899ba3803ed95f5883bd65a30952777f4ce7b
@@ -209,7 +231,29 @@ else
   fail "non-executable sparse-checkout fixture failed for another reason: $(tail -1 "$tmp/out")"
 fi
 write_base; expect_pass "explicit bash invocation supports a non-executable sparse-checkout verifier" run_promote
-! grep -q 'pr merge' "$CALLS" || fail "authorization preflight attempted a merge"
+grep -q -- '--repo [^ ]* --squash --match-head-commit' "$CALLS" \
+  && pass "all-success promotion merges the exact authorized head" || fail "terminal promotion did not use exact-head squash merge"
+write_base; ADMISSION_RC=6 expect_fail "a head the merge admission assertion refuses is not merged" \
+  '::error::merge admission refused head' run_promote
+grep -q -- '--squash --match-head-commit' "$CALLS" \
+  && fail "a refused admission still reached the merge" || pass "a refused admission never reaches the merge"
+write_base; ADMISSION_OUT=false expect_fail "an admission that does not print true is not merged" \
+  '::error::merge admission did not print true' run_promote
+write_base; ADMISSION_OUT=$'::warning::advisory\ntrue' expect_pass "an admission whose last line is true after warnings merges" run_promote
+write_base; ADMISSION_OUT=$'true\n::warning::trailing' expect_fail "an admission whose last line is not true is not merged" \
+  '::error::merge admission did not print true' run_promote
+write_base; RULE_SCOPE_RC=1 expect_fail "a base ref with an unmodelled rule kind is not merged" \
+  'rule kinds the merge admission assertion does not evaluate' run_promote
+grep -q -- '--squash --match-head-commit' "$CALLS" \
+  && fail "an unmodelled rule kind still reached the merge" || pass "an unmodelled rule kind never reaches the merge"
+write_base
+for draft_state in '.draft=true' 'del(.draft)' '.draft=null' '.draft="false"'; do
+  write_base
+  jq "$draft_state" "$TERMINAL_META_FILE" >"$tmp/x" && mv "$tmp/x" "$TERMINAL_META_FILE"
+  expect_fail "terminal REST draft guard rejects $draft_state" \
+    '::error::terminal merge rejected a moved head, stale base, draft, hold, malformed metadata, or closed pull request' run_promote
+  ! grep -q 'pr merge' "$CALLS" || fail "terminal REST draft guard allowed $draft_state"
+done
 write_base
 # #1615: the reviewing token cannot always resolve author_association correctly (e.g. a
 # default GITHUB_TOKEN without org-membership read visibility reports a real org MEMBER as
@@ -220,7 +264,10 @@ jq '(.[] | select(.id == 82) | .author_association) = "NONE"' "$REVIEWS_FILE" >"
 jq '.[] | select(.id == 82)' "$REVIEWS_FILE" >"$REVIEW_REFETCH_FILE"
 cp "$REVIEWS_FILE" "$LATEST_REVIEWS_FILE"
 expect_pass "unresolvable author_association still promotes a real admin/maintain reviewer (#1615)" run_promote
-! grep -q 'pr merge' "$CALLS" || fail "authorization preflight attempted a merge"
+grep -q -- '--repo [^ ]* --squash --match-head-commit' "$CALLS" \
+  && pass "author_association-blind promotion still merges the exact authorized head" \
+  || fail "author_association-blind promotion did not use exact-head squash merge"
+
 write_base
 # Selection can no longer rely on author_association to keep candidates scoped to
 # org-associated accounts (#1615), and this is a PUBLIC repository: anyone can leave a
@@ -231,7 +278,10 @@ write_base
 jq '(.[] | select(.id == 82)) as $base | . + [($base | .id=90 | .user.login="attacker" | .body="unrelated comment")]' "$REVIEWS_FILE" >"$tmp/x" && mv "$tmp/x" "$REVIEWS_FILE"
 cp "$REVIEWS_FILE" "$LATEST_REVIEWS_FILE"
 expect_pass "a higher-ID review from a non-privileged public account cannot block or supersede a real approval" run_promote
-! grep -q 'pr merge' "$CALLS" || fail "authorization preflight attempted a merge"
+grep -q -- '--repo [^ ]* --squash --match-head-commit' "$CALLS" \
+  && pass "griefing-resistant selection still merges the real approver's exact-head receipt" \
+  || fail "griefing-resistant selection did not reach terminal merge"
+
 write_base
 # The walk-from-highest-ID search that closes the griefing gap above must itself be
 # bounded: without a cap, a flood of junk reviews posted above the real approval would
@@ -254,7 +304,16 @@ write_base; REVIEW_POLICY="$(encode_policy "$ai_approve_policy")" expect_fail "a
 ! grep -q 'pr merge' "$CALLS" || fail "ai-approve authority attempted a terminal merge"
 write_base; jq '.conclusion="failure"' "$CHECK_FILE" >"$tmp/x" && mv "$tmp/x" "$CHECK_FILE"; expect_fail "failed authorization never promotes" '::error::authorization is absent, stale, unsuccessful, or from the wrong integration' run_promote
 write_base; jq '.conclusion=null' "$CHECK_FILE" >"$tmp/x" && mv "$tmp/x" "$CHECK_FILE"; expect_fail "inconclusive authorization never promotes" '::error::authorization is absent, stale, unsuccessful, or from the wrong integration' run_promote
-write_base; printf '[]\n' >"$REVIEWS_FILE"; expect_fail "missing exact App approval never promotes" '::error::the exact-head dedicated App approval is absent' run_promote
+# Only the App approval is removed; the independent-review receipt stays, so the
+# App-approval guard is the one that must reject (#1995).
+write_base; jq 'del(.[0])' "$REVIEWS_FILE" >"$tmp/x" && mv "$tmp/x" "$REVIEWS_FILE"
+if run_promote >"$tmp/out" 2>&1; then
+  fail "missing exact App approval never promotes"
+elif grep -qF '::error::the exact-head dedicated App approval is absent' "$tmp/out"; then
+  pass "missing exact App approval never promotes"
+else
+  fail "missing exact App approval failed for another reason: $(tail -1 "$tmp/out")"
+fi
 write_base; jq '.[0].user.login="attacker[bot]"' "$REVIEWS_FILE" >"$tmp/x" && mv "$tmp/x" "$REVIEWS_FILE"; expect_fail "wrong approval identity never promotes" '::error::the exact-head dedicated App approval is absent' run_promote
 write_base; jq '.[0].commit_id="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' "$REVIEWS_FILE" >"$tmp/x" && mv "$tmp/x" "$REVIEWS_FILE"; expect_fail "stale App approval never promotes" '::error::the exact-head dedicated App approval is absent' run_promote
 write_base; jq 'map(select(.id != 81 and .id != 82))' "$REVIEWS_FILE" >"$tmp/x" && mv "$tmp/x" "$REVIEWS_FILE"; expect_fail "missing independent-review receipt never promotes" '::error::an exact-head independent-review verdict is required before autonomous merge' run_promote
@@ -271,6 +330,16 @@ write_base; jq '(.[] | select(.id == 82)) as $base | . + [($base | .id=83 | .bod
 write_base; jq 'map(if .id == 82 then .user.type = "Bot" else . end) | map(select(.id != 81))' "$REVIEWS_FILE" >"$tmp/x" && mv "$tmp/x" "$REVIEWS_FILE"; expect_fail "bot-authored independent-review receipt never promotes" '::error::an exact-head independent-review verdict is required before autonomous merge' run_promote
 write_base; export INDEPENDENT_REVIEWER_ROLE=write; expect_fail "write-only receipt author never promotes" '::error::an exact-head independent-review verdict is required before autonomous merge' run_promote
 write_base; export TERMINAL_REVIEWER_ROLE=write; expect_fail "permission downgrade before token mint never promotes" '::error::could not revalidate latest independent-review verdict' run_promote
+write_base
+jq '.labels=[{"name":"hold"}]' "$TERMINAL_META_FILE" >"$tmp/x" && mv "$tmp/x" "$TERMINAL_META_FILE"
+if run_promote >"$tmp/out" 2>&1; then
+  fail "hold added after authorization reached terminal merge"
+elif [ "$(cat "$PULL_CALLS_FILE")" = 2 ] &&
+    grep -q 'terminal merge rejected' "$tmp/out" && ! grep -q 'pr merge' "$CALLS"; then
+  pass "hold added after authorization blocks at terminal merge boundary"
+else
+  fail "late hold did not fail at the terminal merge boundary"
+fi
 write_base; jq '.headRepositoryOwner.login="outsider"' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_fail "fork PR fails closed" '::error::fork PRs are not eligible for autonomous merge' run_promote
 write_base; jq '.isDraft=true' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "draft PR is a terminal no-op" run_promote; ! grep -q 'pr merge' "$CALLS" || fail "draft merged"
 write_base; jq '.labels=[{"name":"hold"}]' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "held PR is a terminal no-op" run_promote; ! grep -q 'pr merge' "$CALLS" || fail "hold merged"
@@ -278,7 +347,7 @@ write_base; jq '.labels=[{"name":"DO NOT MERGE"}]' "$META_FILE" >"$tmp/x" && mv 
 write_base; jq '.labels=[{"name":"Do__Not--Merge"}]' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "normalized hold label is a terminal no-op" run_promote; ! grep -q 'pr merge' "$CALLS" || fail "normalized hold label merged"
 write_base; jq '.title="chore: DO NOT MERGE until QA"' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "DO NOT MERGE title is a terminal no-op" run_promote; ! grep -q 'pr merge' "$CALLS" || fail "DO NOT MERGE title merged"
 write_base; jq --arg title $'DO NOT MERGE\u212a' '.title=$title' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "Unicode boundary title is a terminal no-op" run_promote; ! grep -q 'pr merge' "$CALLS" || fail "Unicode boundary title merged"
-write_base; jq '.title="REDO NOT MERGEABLE: QA"' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "embedded title words are not a hold" run_promote; grep -q 'check-runs' "$CALLS" || fail "embedded title words blocked authorization preflight"
+write_base; jq '.title="REDO NOT MERGEABLE: QA"' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "embedded title words are not a hold" run_promote; grep -q 'pr merge' "$CALLS" || fail "embedded title words blocked a valid promotion"
 for malformed in truncated labels-not-array label-name-not-string title-not-string; do
   write_base
   case "$malformed" in
@@ -370,6 +439,39 @@ for self_path in ai-review-merge ai-privileged-merge ai-promotion-retry; do
     fail "promotion workflow rejected without the non-promotion contract: $self_path"
   fi
 done
+write_base
+: >"$GITHUB_OUTPUT"
+if (export MERGE_CONFIRMED=false; run_promote) >"$tmp/out" 2>&1; then
+  fail "unconfirmed merge postcondition did not fail closed"
+elif grep -qF '::error::GitHub did not confirm terminal merge of the authorized head' "$tmp/out"; then
+  pass "unconfirmed merge postcondition fails closed"
+else
+  fail "unconfirmed merge postcondition failed for another reason: $(tail -1 "$tmp/out")"
+fi
+! grep -q '^terminal_merge_succeeded=true$' "$GITHUB_OUTPUT" \
+  && pass "unconfirmed merge does not export cleanup eligibility" \
+  || fail "unconfirmed merge exported cleanup eligibility"
+
+write_base
+: >"$GITHUB_OUTPUT"
+export MERGE_CONFIRMED_HEAD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+if run_promote >"$tmp/out" 2>&1; then
+  fail "wrong-head merged postcondition did not fail closed"
+elif grep -qF '::error::GitHub did not confirm terminal merge of the authorized head' "$tmp/out"; then
+  pass "wrong-head merged postcondition fails closed"
+else
+  fail "wrong-head merged postcondition failed for another reason: $(tail -1 "$tmp/out")"
+fi
+unset MERGE_CONFIRMED_HEAD
+! grep -q '^terminal_merge_succeeded=true$' "$GITHUB_OUTPUT" \
+  && pass "wrong-head merged postcondition does not export cleanup eligibility" \
+  || fail "wrong-head merged postcondition exported cleanup eligibility"
+# A promotion that arrives after the PR left OPEN is a no-op either way, but the
+# two ways are not the same event and must not read the same in the log. MERGED is
+# the ordinary race: a duplicate dispatch for work already landed. CLOSED-unmerged
+# means the gate authorized a head that a human then closed — nothing to merge, so
+# still a no-op, but an upstream anomaly worth seeing. #1329 deleted the only test
+# that distinguished them and left both on one silent `exit 0` (#1331).
 write_base; jq '.state="MERGED"' "$META_FILE" >"$tmp/x" && mv "$tmp/x" "$META_FILE"; expect_pass "duplicate promotion after merge is idempotent" run_promote; ! grep -q 'pr merge' "$CALLS" || fail "merged PR repeated mutation"
 grep -q 'already merged' "$tmp/out" \
   && pass "an already-merged no-op says so" || fail "merged no-op is silent and unattributable"
