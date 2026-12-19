@@ -379,7 +379,8 @@ cite_seed() {
   fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(jq -nc --arg b "$citation" --arg h "$HEAD_SHA" '[{id:5000,state:"COMMENTED",commit_id:$h,body:$b,user:{login:"bob",type:"User"}},{id:5001,state:"COMMENTED",commit_id:$h,body:"receipt",user:{login:"bob",type:"User"}}]')"
   local blob='{"sha":"1111111111111111111111111111111111111111"}'
   [ "$#" -eq 0 ] || blob="$1"
-  fixture "repos/verJSON/.github/contents/docs/decisions/0600-x-arb/arb-record.md?ref=main" "$blob"
+  fixture "repos/verJSON/.github/git/ref/heads/main" '{"object":{"sha":"4444444444444444444444444444444444444444","type":"commit"}}'
+  fixture "repos/verJSON/.github/contents/docs/decisions/0600-x-arb/arb-record.md?ref=4444444444444444444444444444444444444444" "$blob"
 }
 cite_seed; run "$REPO" "$HEAD_SHA" "$PR"; cited="$OUT" cited_rc="$RC"
 cite_seed '{"sha":"2222222222222222222222222222222222222222"}'; run "$REPO" "$HEAD_SHA" "$PR"
@@ -394,6 +395,16 @@ cite_seed; export FAIL_PATH="contents/docs/decisions/0600-x-arb"; run "$REPO" "$
 if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "could not read the cited archive" <<<"$ERR"; then
   pass "an unreadable cited record leaves the head unfingerprinted"
 else fail "an unreadable cited record leaves the head unfingerprinted (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+cite_seed
+fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(jq -nc --arg h "$HEAD_SHA" --arg b "<!-- arb-consensus:v1 run:arb-x slate:$(printf 'a%.0s' {1..64}) archive:verJSON/.github@$(printf 'c%.0s' {1..40}):docs/decisions/0600-x/sub/arb-record.md -->" '[{id:5000,state:"COMMENTED",commit_id:$h,body:$b,user:{login:"bob",type:"User"}}]')"
+run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "outside the admitted shape" <<<"$ERR"; then
+  pass "a cited archive outside the admitted path shape leaves the head unfingerprinted"
+else fail "a cited archive outside the admitted path shape (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+cite_seed; fixture "repos/verJSON/.github/git/ref/heads/main" '{"object":{}}'; run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "main tip is malformed" <<<"$ERR"; then
+  pass "a malformed verJSON/.github main tip leaves the head unfingerprinted"
+else fail "a malformed verJSON/.github main tip (rc=$RC, output: $OUT, stderr: $ERR)"; fi
 
 # --- every read of the evaluation is accounted for -------------------------------------------------
 # The sweep's skip is sound only while the digest covers everything the assertion reads, so a

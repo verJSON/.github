@@ -336,7 +336,7 @@ archive_path="${BASH_REMATCH[5]}"
 archive_repo_cf="$(printf '%s' "$archive_repo" | tr '[:upper:]' '[:lower:]')"
 [ "$archive_repo_cf" = "verjson/.github" ] \
   || { echo "::error::arb-consensus archive locator must name verJSON/.github, not $archive_repo"; exit 1; }
-[[ "$archive_path" == docs/decisions/*/arb-record.md ]] \
+[[ "$archive_path" =~ ^docs/decisions/[A-Za-z0-9._-]+/arb-record\.md$ ]] \
   || { echo "::error::arb-consensus archive path must be docs/decisions/<adr>/arb-record.md"; exit 1; }
 
 # Fail closed: recompute SHA-256 over the archive's canonical-slate-json fence

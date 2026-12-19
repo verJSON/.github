@@ -382,6 +382,13 @@ slate_case "a refusing subject decision fails Gate R" 6 "a slate subject records
   '.subjects = [{"decision": "ineligible"}]'
 slate_case "delivery readiness fields do not gate the merge" 0 "" \
   '.delivery_conditions_clear = false | .custody = "NOT_READY" | .subjects = [{"decision": "conditionally_eligible"}]'
+reset_env
+nested="<!-- arb-consensus:v1 run:$ARB_RUN slate:$ARB_SLATE archive:$ARB_ARCHIVE_REPO@$ARB_ARCHIVE_SHA:docs/decisions/0600-x/sub/arb-record.md -->"
+REVIEWS_FIXTURE="[$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User "$nested"),$receipt]"
+export REVIEWS_FIXTURE
+run
+expect "a citation whose archive path is nested below an ADR directory fails Gate R" 6 \
+  "archive path must be docs/decisions/<adr>/arb-record.md"
 slate_case "a supermajority_met false fails Gate R" 6 "supermajority_met is not true" '.supermajority_met = false'
 slate_case "a next_action that does not lead to a merge fails Gate R" 6 "next_action 'FIX_AND_REVERIFY' does not lead to a merge" \
   '.next_action = "FIX_AND_REVERIFY"'
