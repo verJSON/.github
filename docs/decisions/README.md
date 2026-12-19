@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0523](0523-editor-605-export-pdf-runs-that-draw-nothing-arb/README.md) | 2026-12-19 | Archive the export-pdf runs that draw nothing pass bounds and overlap checks board (verjson-editor#618) |
 | [0522](0522-dotgithub-2520-terminal-merge-restore-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) board (verJSON/.github#2520) |
 | [0519](0519-editor-601-keystroke-p95-confidence-band-arb/README.md) | 2026-12-19 | Archive the keystroke gate reports a p95 confidence band, reporting only (ADR 0064) board (verjson-editor#616) |
 | [0518](0518-editor-615-renovate-vite-docx-arb/README.md) | 2026-12-19 | Archive the vite ^8.4.4 and docx ^9.18.0 Renovate batch board (verjson-editor#615) |
