@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0518](0518-editor-615-renovate-vite-docx-arb/README.md) | 2026-12-19 | Archive the vite ^8.4.4 and docx ^9.18.0 Renovate batch board (verjson-editor#615) |
 | [0517](0517-verjson-docs-103-adr-0027-arb/README.md) | 2026-12-19 | Archive the ADR 0027 nightly improvement loop board (verjson-docs#103) |
 | [0515](0515-ai-1014-openai-7-75-arb/README.md) | 2026-12-19 | Archive the openai 7.75 development range board (verjson-ai#1014) |
 | [0514](0514-editor-603-code-descender-before-break-arb/README.md) | 2026-12-19 | Archive the export-pdf page and column breaks are no ink obstacle board (verjson-editor#614) |
