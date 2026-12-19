@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0516](0516-ai-1015-glob-minimatch-floors-arb/README.md) | 2026-12-19 | Archive the glob and minimatch override floors board (verjson-ai#1015) |
 | [0515](0515-ai-1014-openai-7-75-arb/README.md) | 2026-12-19 | Archive the openai 7.75 development range board (verjson-ai#1014) |
 | [0513](0513-ai-1020-concurrent-withdrawals-arb/README.md) | 2026-12-18 | Archive the concurrent graph withdrawals board (verjson-ai#1020) |
 | [0512](0512-editor-604-pdf-code-hangs-note-refs-arb/README.md) | 2026-12-17 | Archive the verjson-editor PDF code-run hangs and note references board (verjson-editor#604) |
