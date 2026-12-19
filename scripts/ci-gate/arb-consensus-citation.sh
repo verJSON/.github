@@ -381,6 +381,20 @@ for field, ok in (("merge_decision", {"APPROVED", "APPROVED_AT_EXACT_HEAD"}),
         refuse(f"slate {field} {slate[field]!r} does not approve a merge")
 if "board_consensus" in slate and slate["board_consensus"] is not True:
     refuse("slate board_consensus is not true")
+if "supermajority_met" in slate and slate["supermajority_met"] is not True:
+    refuse("slate supermajority_met is not true")
+next_ok = {"RUN_VERIFICATION", "MERGE_GATES", "MERGE_UNDER_PLATFORM_GATES_THEN_ROLLOUT", "NONE"}
+if "next_action" in slate and slate["next_action"] not in next_ok:
+    refuse("slate next_action %r does not lead to a merge" % (slate["next_action"],))
+subject_ok = {"APPROVED", "APPROVED_AT_EXACT_HEAD", "MAY_MERGE_AT_PINNED_HEAD_SUBJECT_TO_PLATFORM_GATES"}
+subjects = slate.get("subjects", [])
+if not isinstance(subjects, list):
+    refuse("slate subjects is not a list")
+for entry in subjects:
+    if not isinstance(entry, dict):
+        refuse("slate subjects carries a non-object entry")
+    if "merge_decision" in entry and entry["merge_decision"] not in subject_ok:
+        refuse("a slate subject records merge_decision %r" % (entry["merge_decision"],))
 if "kind_a_blocking" in slate and slate["kind_a_blocking"] != []:
     refuse("slate kind_a_blocking is not empty")
 heads = slate.get("heads")
@@ -419,6 +433,15 @@ case "$reach" in
   ahead|identical) ;;
   *) echo "::error::arb-consensus archive $archive_sha is not reachable from $archive_repo main ($reach)"; exit 1 ;;
 esac
+# Reachability alone admits a record that a merged branch added and then removed, or one
+# later corrected on main. The record must be present, byte for byte, at the main tip.
+tip_text="$(read_record_text "$archive_repo" "$main_sha" "$archive_path")" || {
+  status=$?
+  echo "::error::$tip_text at the main tip"
+  exit "$status"
+}
+[ "$tip_text" = "$archive_text" ] \
+  || { echo "::error::arb-consensus archive $archive_path differs at the $archive_repo main tip from the cited commit $archive_sha"; exit 1; }
 
 # Re-fetch the citation review to prove it was not edited after listing.
 live="$(gh api "repos/$TARGET_REPO/pulls/$PR_NUMBER/reviews/$citation_id")" || {

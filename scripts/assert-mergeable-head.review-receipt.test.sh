@@ -89,6 +89,8 @@ case "$args" in
     path="${args#*/contents/}"; path="${path%%\?*}"
     # BAD_RECORD_PATH serves BAD_RECORD_B64 instead, so one record of several can differ.
     content="$ARCHIVE_B64"; [ "$path" != "${BAD_RECORD_PATH:-}" ] || content="$BAD_RECORD_B64"
+    # TIP_RECORD_B64 stands in for the record as the main tip serves it (ADR 0514).
+    if [ -n "${TIP_RECORD_B64:-}" ] && [[ "$args" == *"ref=4444444444444444444444444444444444444444"* ]]; then content="$TIP_RECORD_B64"; fi
     # Like GitHub, only a file carries content and encoding; a directory is an array.
     jq -nc --arg c "$content" --arg type "${CONTENTS_TYPE:-file}" --arg path "${CONTENTS_SERVED_PATH:-$path}" \
       --arg encoding "${CONTENTS_ENCODING:-base64}" '
@@ -165,7 +167,7 @@ reset_env() { # [target-repo]
   REPO="${1:-$DEFAULT_REPO}"
   : >"$CALLS"
   printf '0\n' >"$REVIEW_LIST_CALLS"
-  unset COMPARE_STATUS FAIL_COMPARE FAIL_MAIN_REF MAIN_REF_SHA LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
+  unset COMPARE_STATUS FAIL_COMPARE FAIL_MAIN_REF MAIN_REF_SHA TIP_RECORD_B64 LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
   export REVIEWER_ROLE=maintain
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"},\"author\":{\"login\":\"delivery-author\"}}"
   export RULES_FIXTURE="[$status_rule,$arm_rule]"
@@ -325,6 +327,15 @@ run
 expect "a main tip that is not a 40-hex commit leaves Gate R unevaluated" 1 \
   "did not resolve to a 40-hex commit"
 unset MAIN_REF_SHA
+# A record that a merged branch added and later removed, or that main later corrected, is
+# reachable but no longer what main holds: refused.
+reset_env
+TIP_RECORD_B64="$(printf '# corrected chair record\n' | base64 -w0)"
+export TIP_RECORD_B64
+run
+expect "a cited record that differs at the main tip fails Gate R" 6 \
+  "differs at the $ARB_ARCHIVE_REPO main tip from the cited commit"
+unset TIP_RECORD_B64
 
 # The archived slate must record an approving board outcome.
 reset_env
@@ -364,6 +375,11 @@ slate_case "a merge_decision that does not approve fails Gate R" 6 "merge_decisi
   '.merge_decision = "NOT_AT_PINNED_HEAD"'
 slate_case "a non-empty kind_a_blocking fails Gate R" 6 "kind_a_blocking is not empty" '.kind_a_blocking = ["CAKEY"]'
 slate_case "board_consensus false fails Gate R" 6 "board_consensus is not true" '.board_consensus = false'
+slate_case "a supermajority_met false fails Gate R" 6 "supermajority_met is not true" '.supermajority_met = false'
+slate_case "a next_action that does not lead to a merge fails Gate R" 6 "next_action 'FIX_AND_REVERIFY' does not lead to a merge" \
+  '.next_action = "FIX_AND_REVERIFY"'
+slate_case "a refusing subject merge_decision fails Gate R" 6 "a slate subject records merge_decision 'NOT_AT_PINNED_HEAD'" \
+  '.subjects = [{"merge_decision": "NOT_AT_PINNED_HEAD"}]'
 slate_case "a non-approving ledger_status fails Gate R" 6 "ledger_status 'CHANGES_REQUESTED' does not approve a merge" \
   '.ledger_status = "CHANGES_REQUESTED"'
 ARCHIVE_B64="$(printf '%s' "$ARCHIVE_TEXT" | base64 -w0 2>/dev/null || printf '%s' "$ARCHIVE_TEXT" | base64)"
