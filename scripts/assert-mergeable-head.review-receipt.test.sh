@@ -382,6 +382,17 @@ slate_case "a refusing subject decision fails Gate R" 6 "a slate subject records
   '.subjects = [{"decision": "ineligible"}]'
 slate_case "delivery readiness fields do not gate the merge" 0 "" \
   '.delivery_conditions_clear = false | .custody = "NOT_READY" | .subjects = [{"decision": "conditionally_eligible"}]'
+# More than the lookup cap of non-citation COMMENTED reviews between a valid citation and
+# the receipt do not push the citation out of reach: only citation-shaped rows count.
+reset_env
+ARCHIVE_B64="$(printf '%s' "$ARCHIVE_TEXT" | base64 -w0)"; export ARCHIVE_B64
+flood=""
+for i in $(seq 82 106); do flood="$flood,$(review "$i" COMMENTED "$HEAD_SHA" passer-by User "note $i")"; done
+REVIEWS_FIXTURE="[$citation${flood},$(review 200 COMMENTED "$HEAD_SHA" independent-reviewer User "$MARKER")]"
+export REVIEWS_FIXTURE
+run
+if [ "$RC" -eq 0 ]; then pass "a flood of non-citation reviews does not hide a valid citation"
+else fail "a flood of non-citation reviews does not hide a valid citation (rc=$RC, output: $OUT)"; fi
 reset_env
 nested="<!-- arb-consensus:v1 run:$ARB_RUN slate:$ARB_SLATE archive:$ARB_ARCHIVE_REPO@$ARB_ARCHIVE_SHA:docs/decisions/0600-x/sub/arb-record.md -->"
 REVIEWS_FIXTURE="[$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User "$nested"),$receipt]"

@@ -398,9 +398,16 @@ else fail "an unreadable cited record leaves the head unfingerprinted (rc=$RC, o
 cite_seed
 fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(jq -nc --arg h "$HEAD_SHA" --arg b "<!-- arb-consensus:v1 run:arb-x slate:$(printf 'a%.0s' {1..64}) archive:verJSON/.github@$(printf 'c%.0s' {1..40}):docs/decisions/0600-x/sub/arb-record.md -->" '[{id:5000,state:"COMMENTED",commit_id:$h,body:$b,user:{login:"bob",type:"User"}}]')"
 run "$REPO" "$HEAD_SHA" "$PR"
-if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "outside the admitted shape" <<<"$ERR"; then
-  pass "a cited archive outside the admitted path shape leaves the head unfingerprinted"
-else fail "a cited archive outside the admitted path shape (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+if [ "$RC" -eq 0 ] && [[ "$OUT" =~ ^[0123456789abcdef]{64}$ ]] && ! grep -q 'contents/docs/decisions/0600-x/sub' "$CALLS"; then
+  pass "a cited path outside the admitted shape is no input and does not disable the fingerprint"
+else fail "a cited path outside the admitted shape (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+cite_seed '{"sha":"1111111111111111111111111111111111111111","path":"docs/decisions/0601-y-arb/arb-record.md","type":"file"}'
+run "$REPO" "$HEAD_SHA" "$PR"
+cite_seed '{"sha":"1111111111111111111111111111111111111111","path":"docs/decisions/0600-x-arb/arb-record.md","type":"file"}'
+served="$OUT"; run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 0 ] && [ "$OUT" != "$served" ]; then
+  pass "a cited record served at another path with the same blob changes the digest"
+else fail "a cited record served at another path (rc=$RC, stderr: $ERR)"; fi
 cite_seed; fixture "repos/verJSON/.github/git/ref/heads/main" '{"object":{}}'; run "$REPO" "$HEAD_SHA" "$PR"
 if [ "$RC" -eq 1 ] && [ -z "$OUT" ] && grep -qF "main tip is malformed" <<<"$ERR"; then
   pass "a malformed verJSON/.github main tip leaves the head unfingerprinted"

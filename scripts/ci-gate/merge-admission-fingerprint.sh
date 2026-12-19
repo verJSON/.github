@@ -120,12 +120,13 @@ done <"$work/logins"
 archive_main=""
 jq -r '.reviews[] | (.body // "") | gsub("^\\s+|\\s+$"; "")
     | capture("^<!-- arb-consensus:v1 run:[^ ]+ slate:[0-9a-f]{64} archive:(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)@[0-9a-f]{40}:(?<path>[A-Za-z0-9._/-]+) -->$")?
-    | select((.repo | ascii_downcase) == "verjson/.github") | .path' "$work/reviews" | sort -u >"$work/archive_paths" \
+    | select((.repo | ascii_downcase) == "verjson/.github")
+    | select(.path | test("^docs/decisions/[A-Za-z0-9._-]+/arb-record\\.md$")) | .path' "$work/reviews" | sort -u >"$work/archive_paths" \
   || unreadable "the cited archives"
 while IFS= read -r archive_path; do
-  # The same shape the citation accepts; any other path cannot be fingerprinted safely.
-  [[ "$archive_path" =~ ^docs/decisions/[A-Za-z0-9._-]+/arb-record\.md$ && "$archive_path" != *..* ]] \
-    || unreadable "cited archive path $archive_path is outside the admitted shape"
+  # Only the shape the citation accepts is read; the citation refuses any other path
+  # without reading main, so it is no input (and a stray review cannot disable this).
+  [[ "$archive_path" =~ ^docs/decisions/[A-Za-z0-9._-]+/arb-record\.md$ && "$archive_path" != *..* ]] || continue
   if [ -z "$archive_main" ]; then
     # The branch tip, as the citation resolves it, so a tag named main cannot stand in.
     gh api "repos/verJSON/.github/git/ref/heads/main" </dev/null >"$work/main_ref" \
@@ -136,7 +137,9 @@ while IFS= read -r archive_path; do
   fi
   [[ "$archive_main" =~ ^[0-9a-f]{40}$ ]] || { unreadable "the verJSON/.github main tip is malformed"; exit 1; }
   if gh api "repos/verJSON/.github/contents/$archive_path?ref=$archive_main" </dev/null >"$work/archive" 2>"$work/archive.err"; then
-    jq -ce --arg p "$archive_path" 'if type == "object" and (.sha | type) == "string" then {path: $p, blob: .sha}
+    # The citation also refuses a record served at another path (a symlink) or as a non-file.
+    jq -ce --arg p "$archive_path" 'if type == "object" and (.sha | type) == "string"
+        then {path: $p, blob: .sha, served: .path, type: .type}
         else error("malformed") end' "$work/archive" >"$work/record" && [ -s "$work/record" ] \
       || unreadable "the cited archive $archive_path is malformed"
   elif grep -q 'HTTP 404' "$work/archive.err"; then

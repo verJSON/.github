@@ -176,9 +176,11 @@ select_preceding_citation() {
   local reviews_json="$1" rid rlogin role attempts=0 body
   while IFS=$'\t' read -r rid rlogin body; do
     [ -n "$rid" ] || continue
+    # Only citation-shaped rows cost a permission lookup, so only they count toward the
+    # cap: a flood of other COMMENTED reviews cannot push a valid citation out of reach.
+    [[ "$body" =~ $citation_re ]] || continue
     attempts=$((attempts + 1))
     [ "$attempts" -le "$MAX_CANDIDATE_LOOKUPS" ] || return 1
-    [[ "$body" =~ $citation_re ]] || continue
     role="$(gh api "repos/$TARGET_REPO/collaborators/$rlogin/permission" \
       --jq '.role_name // ""')" || {
       echo "::error::could not read the repository permission of $rlogin on $TARGET_REPO" >&2
