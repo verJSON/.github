@@ -23,9 +23,13 @@ Nobody lifted the hold. On 2026-12-18 the owner ruled that the agent's owner-acc
    1. `scripts/assert-mergeable-head.sh` exits 0 and its last line is `true` for the exact head.
    2. `scripts/ci-gate/terminal-rule-scope.sh` confirms that the base ref carries only rule kinds the assertion evaluates (`required_status_checks`, `workflows`) or kinds that constrain only pushes (`deletion`, `non_fast_forward`, `creation`, `required_linear_history`). A `required_status_checks` rule with `strict_required_status_checks_policy: true` (branch must be up to date) is out of scope too, because the assertion does not evaluate freshness against the base. The App bypasses rulesets, so a `pull_request`, `merge_queue`, `required_signatures`, `required_deployments`, `code_scanning`, commit-message or any other rule kind would be merged around without evaluation. The App therefore does not merge there.
    3. Every existing check still passes: the arm receipt, `ai-merge` authority, the App's exact-head approval, declared required checks, holds, the live base, and the receipt.
-2. **An approving archive on `main`.** `arb-consensus-citation.sh` accepts a citation only when two things hold:
-   - The archived slate's `status` is an approving board outcome: `APPROVED`, `APPROVED_WITH_CONSTRAINTS` or `ESCALATED_THEN_OWNER_APPROVED`.
-   - The archive commit is reachable from verJSON/.github `main`. The check resolves the branch tip through `git/ref/heads/main`, so a tag named `main` cannot stand in for it, and accepts `compare/<archive>...<tip>` when it is `ahead` or `identical`. Before this, a self-consistent record on any branch commit satisfied Gate R. That was harmless only while the hold stood. A failed read is unanswered (exit 3), never a pass. Archived records whose slate carries no approving `status` (39 older records have none) can no longer be cited. A pull request that relied on one needs a new board.
+2. **An approving archive on `main`, about this pull request.** `arb-consensus-citation.sh` accepts a citation only when all of these hold:
+   - **Approving status.** The archived slate's `status` is an approving board outcome: `APPROVED`, `APPROVED_WITH_CONSTRAINTS` or `ESCALATED_THEN_OWNER_APPROVED`.
+   - **Known verdict fields agree.** `merge_decision` is `APPROVED` or `APPROVED_AT_EXACT_HEAD`, `ledger_status` and `board_status` are approving, `board_consensus` is `true`, and `kind_a_blocking` is empty. A slate can record `status: APPROVED` beside a verdict that refuses the merge, as `0343-verjson-cli-440-rotate-seal-delivery-arb` does.
+   - **The subject is this pull request at this head.** Either `heads` maps `<owner>/<repo>#<n>` to the exact head, or `pr` is `<owner>/<repo>#<n>` and `head` is the exact head. Digest and run id only identify the record. Without this binding, any approving record on `main` could be replayed on an unrelated pull request.
+   - **Reachable from `main`.** The archive commit is an ancestor of verJSON/.github `main`. The check resolves the branch tip through `git/ref/heads/main`, so a tag named `main` cannot stand in for it, and accepts `compare/<archive>...<tip>` when it is `ahead` or `identical`. Before this, a self-consistent record on any branch commit satisfied Gate R. That was harmless only while the hold stood.
+
+   A failed read is unanswered (exit 3), never a pass. Archived records that carry no approving `status` or no subject binding can no longer be cited (older slate formats lack them). A pull request that relied on one needs a new board.
 3. **Permissions.** The terminal job, the retry workflow's `promote` job and generated callers grant `statuses: read`, which the assertion reads. The mint still requests exactly Contents and Pull requests write.
 4. **Adoption.** The arm's caller bootstrap (`gate-rearm.yml`) renders the privileged and retry callers in two epochs:
    - a `base` epoch, boundary `0bc98a81b6f42744d23ec1cc9af8e7053d324bf8`;
@@ -61,5 +65,10 @@ This exposure existed before this change and is not closed by it. It closes when
 - `native-automerge.test.sh`: the merge is refused when admission refuses or does not end in `true`, accepted after leading warnings, and refused for an unmodelled rule kind. No merge call is made in any refusal.
 - `terminal-merge-app-token.test.py`: the receipt step authorizes only after the receipt, the assertion and the rule-kind check, in that order. Mutations that authorize early or drop the rule-kind check are rejected.
 - `terminal-rule-scope.test.sh`: admitted and refused rule kinds, malformed and unreadable rules, and branch encoding.
-- `assert-mergeable-head.review-receipt.test.sh`: a branch-only archive commit, an unreadable comparison and a non-approving slate status are each refused.
+- `assert-mergeable-head.review-receipt.test.sh` refuses each of these:
+  - a branch-only archive commit, an unreadable main tip or comparison, and a main tip that is not a commit;
+  - a non-approving status, `merge_decision`, `ledger_status`, `board_consensus` or `kind_a_blocking`;
+  - a slate about another head, another pull request, or no subject.
+
+  It accepts the `pr`/`head` subject form.
 - `terminal-base-race.test.py`, `review-caller-bootstrap.test.py` (both epochs render exactly the generator at each revision), `privileged-merge-caller-contract.test.sh`, `post-merge-cleanup.test.py`, `settable-value-guards.test.py`, `merge-admission-fingerprint.test.sh` (the comparison is declared monotone).

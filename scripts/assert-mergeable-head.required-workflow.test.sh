@@ -77,8 +77,9 @@ chmod +x "$tmp/bin/gh"
 export PATH="$tmp/bin:$PATH"
 export JOBS_DIR="$tmp/jobs"
 ARB_RUN=arb-test-2026-11-17
-ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" \
-  '{issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
+# The slate names each pull request and head this suite evaluates (ADR 0514).
+ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" --arg head "$HEAD_SHA" \
+  '{heads:{"verJSON/verjson-identity-contracts#121":$head,"verJSON/verjson-authn#121":"b724569a9a4ec2f36004829917dfe4ae23c96507"},issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
 ARB_SLATE="$(printf '%s' "$ARB_SLATE_JSON" | sha256sum | awk '{print $1}')"
 ARB_ARCHIVE_REPO=verJSON/.github
 ARB_ARCHIVE_SHA=ee9899ba3803ed95f5883bd65a30952777f4ce7b

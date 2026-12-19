@@ -31,8 +31,9 @@ PINNED_SHA=24db445fe410df7bfbd740d8766b2d9ad8e73915
 MARKER="<!-- independent-review:v1 pr:$PR head:$HEAD_SHA verdict:approved -->"
 ARB_RUN=arb-test-2026-11-17
 # #2189: digest is SHA-256 of the canonical-slate-json fence body (single JSON line).
-ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" \
-  '{issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
+# The slate names this pull request and head as its subject (ADR 0514).
+ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" --arg key "$REPO#$PR" --arg head "$HEAD_SHA" \
+  '{heads:{($key):$head,("verJSON/.github#121"):$head},issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
 ARB_SLATE="$(printf '%s' "$ARB_SLATE_JSON" | sha256sum | awk '{print $1}')"
 ARB_ARCHIVE_REPO=verJSON/.github
 ARB_ARCHIVE_SHA=ee9899ba3803ed95f5883bd65a30952777f4ce7b
@@ -337,7 +338,34 @@ REVIEWS_FIXTURE="[$rejected_citation,$receipt]"
 export REVIEWS_FIXTURE
 run
 expect "a citation whose archived slate does not record an approving outcome fails Gate R" 6 \
-  "slate status CHANGES_REQUESTED is not an approving board outcome"
+  "slate status 'CHANGES_REQUESTED' is not an approving board outcome"
+# A board outcome that is not a merge approval, or a slate about another pull request or
+# head, approves nothing here (ADR 0514): digest and run id only identify the record.
+slate_case() { # label expected-rc needle jq-edit
+  reset_env
+  local json digest text
+  json="$(jq -c "$4" <<<"$ARB_SLATE_JSON")"
+  digest="$(printf '%s' "$json" | sha256sum | awk '{print $1}')"
+  text="# chair"$'\n'"\`\`\`canonical-slate-json"$'\n'"$json"$'\n'"\`\`\`"$'\n'
+  ARCHIVE_B64="$(printf '%s' "$text" | base64 -w0)"; export ARCHIVE_B64
+  REVIEWS_FIXTURE="[$(review 81 COMMENTED "$HEAD_SHA" independent-reviewer User "<!-- arb-consensus:v1 run:$ARB_RUN slate:$digest archive:$ARB_ARCHIVE_REPO@$ARB_ARCHIVE_SHA:$ARB_ARCHIVE_PATH -->"),$receipt]"
+  export REVIEWS_FIXTURE
+  run
+  expect "$1" "$2" "$3"
+}
+slate_case "a slate approving another head of this pull request fails Gate R" 6 "approves $REPO#$PR at" \
+  ".heads[\"$REPO#$PR\"] = \"$OTHER_SHA\""
+slate_case "a slate about another pull request fails Gate R" 6 "does not name $REPO#$PR as its subject" \
+  'del(.heads) | .heads = {"verJSON/other#9": "'"$HEAD_SHA"'"}'
+slate_case "a slate that names no subject fails Gate R" 6 "does not name $REPO#$PR as its subject" 'del(.heads)'
+slate_case "a pr/head slate for this pull request passes Gate R" 0 "" \
+  'del(.heads) | .pr = "'"$REPO#$PR"'" | .head = "'"$HEAD_SHA"'"'
+slate_case "a merge_decision that does not approve fails Gate R" 6 "merge_decision 'NOT_AT_PINNED_HEAD' does not approve a merge" \
+  '.merge_decision = "NOT_AT_PINNED_HEAD"'
+slate_case "a non-empty kind_a_blocking fails Gate R" 6 "kind_a_blocking is not empty" '.kind_a_blocking = ["CAKEY"]'
+slate_case "board_consensus false fails Gate R" 6 "board_consensus is not true" '.board_consensus = false'
+slate_case "a non-approving ledger_status fails Gate R" 6 "ledger_status 'CHANGES_REQUESTED' does not approve a merge" \
+  '.ledger_status = "CHANGES_REQUESTED"'
 ARCHIVE_B64="$(printf '%s' "$ARCHIVE_TEXT" | base64 -w0 2>/dev/null || printf '%s' "$ARCHIVE_TEXT" | base64)"
 export ARCHIVE_B64
 

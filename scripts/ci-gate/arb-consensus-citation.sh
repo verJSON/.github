@@ -154,9 +154,7 @@ if not isinstance(archived_run, str) or not archived_run:
     sys.stderr.write("canonical-slate-json fence is missing string run_id\n")
     sys.exit(1)
 digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-status = obj.get("status")
-status = status if isinstance(status, str) and re.fullmatch(r"[A-Z][A-Z_]{0,63}", status) else "-"
-sys.stdout.write(f"{digest}\t{archived_run}\t{status}\n")
+sys.stdout.write(f"{digest}\t{archived_run}\n")
 ' <<<"$1" 2>"$err_file")" || {
     # Read the whole stderr file, then take the first line — do not pipe into
     # head (pipefail-sigpipe / #1430).
@@ -352,7 +350,7 @@ slate_verify_out="$(parse_slate_fence "$archive_text")" || {
   echo "::error::$slate_verify_out"
   exit 1
 }
-IFS=$'\t' read -r computed_digest archived_run_id archived_status <<<"$slate_verify_out"
+IFS=$'\t' read -r computed_digest archived_run_id <<<"$slate_verify_out"
 [[ "$computed_digest" =~ ^[0-9a-f]{64}$ ]] \
   || { echo "::error::arb-consensus archive slate digest computation failed"; exit 1; }
 [ "$archived_run_id" = "$run_id" ] \
@@ -360,12 +358,46 @@ IFS=$'\t' read -r computed_digest archived_run_id archived_status <<<"$slate_ver
 [ "$computed_digest" = "$slate_digest" ] \
   || { echo "::error::arb-consensus archive slate digest $computed_digest does not match citation digest $slate_digest"; exit 1; }
 
-# The archived board must have approved (ADR 0514): a recorded
-# slate without an approving status approves nothing.
-case "$archived_status" in
-  APPROVED|APPROVED_WITH_CONSTRAINTS|ESCALATED_THEN_OWNER_APPROVED) ;;
-  *) echo "::error::arb-consensus archive slate status $archived_status is not an approving board outcome"; exit 1 ;;
-esac
+# The archived board must have approved this pull request at this head (ADR 0514).
+# Digest and run id prove only which record is cited; without this binding any approving
+# record on main could be replayed on an unrelated pull request. The slate names its
+# subject either as heads {"owner/repo#n": sha} or as pr "owner/repo#n" with head sha.
+# Every verdict field the slate carries must approve; a field this check does not know
+# is not consulted, but a known one that disagrees refuses.
+approval="$(python3 -c '
+import json, re, sys
+text, repo, pr, head = sys.stdin.read(), sys.argv[1], sys.argv[2], sys.argv[3]
+match = re.search(r"^[ \t]*```canonical-slate-json\r?\n(.*?)^[ \t]*```", text, re.M | re.S)
+slate = json.loads(match.group(1).rstrip("\n").rstrip("\r"))
+subject = f"{repo}#{pr}".lower()
+approving = {"APPROVED", "APPROVED_WITH_CONSTRAINTS", "ESCALATED_THEN_OWNER_APPROVED"}
+def refuse(reason):
+    print(reason); sys.exit(0)
+if slate.get("status") not in approving:
+    refuse("slate status %r is not an approving board outcome" % (slate.get("status"),))
+for field, ok in (("merge_decision", {"APPROVED", "APPROVED_AT_EXACT_HEAD"}),
+                  ("ledger_status", approving), ("board_status", approving)):
+    if field in slate and slate[field] not in ok:
+        refuse(f"slate {field} {slate[field]!r} does not approve a merge")
+if "board_consensus" in slate and slate["board_consensus"] is not True:
+    refuse("slate board_consensus is not true")
+if "kind_a_blocking" in slate and slate["kind_a_blocking"] != []:
+    refuse("slate kind_a_blocking is not empty")
+heads = slate.get("heads")
+bound = []
+if isinstance(heads, dict):
+    bound = [v for k, v in heads.items() if isinstance(k, str) and k.lower() == subject]
+elif isinstance(slate.get("pr"), str) and slate["pr"].lower() == subject:
+    bound = [slate.get("head")]
+if len(bound) != 1:
+    refuse(f"the archived slate does not name {repo}#{pr} as its subject")
+if bound[0] != head:
+    refuse(f"the archived slate approves {repo}#{pr} at {bound[0]!r}, not {head}")
+print("ok")
+' "$TARGET_REPO" "$PR_NUMBER" "$EXPECTED_HEAD_SHA" <<<"$archive_text")" || {
+  echo "::error::arb-consensus archive slate approval could not be evaluated"; exit 1;
+}
+[ "$approval" = ok ] || { echo "::error::arb-consensus $approval"; exit 1; }
 
 # The archive must be on main, not only on a branch (#2283): a self-consistent record
 # pushed to any branch would otherwise satisfy this check. Resolve the branch tip first,

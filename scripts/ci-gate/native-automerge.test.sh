@@ -184,8 +184,9 @@ write_base() {
   jq -nc --arg head "$EXPECTED_HEAD_SHA" \
     '{id:9001,name:"AI review authorization",head_sha:$head,status:"completed",conclusion:"success",app:{id:15368,slug:"github-actions"}}' >"$CHECK_FILE"
   ARB_RUN=arb-test-2026-11-17
-  ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" \
-    '{issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
+  # The slate names this pull request and head as its subject (ADR 0514).
+  ARB_SLATE_JSON="$(jq -nc --arg run "$ARB_RUN" --arg key "$TARGET_REPO#$PR_NUMBER" --arg head "$EXPECTED_HEAD_SHA" \
+    '{heads:{($key):$head},issue:"verJSON/.github#2189",items:["S-1"],run_id:$run,status:"APPROVED"}')"
   ARB_SLATE="$(printf '%s' "$ARB_SLATE_JSON" | sha256sum | awk '{print $1}')"
   ARB_ARCHIVE_REPO=verJSON/.github
   ARB_ARCHIVE_SHA=ee9899ba3803ed95f5883bd65a30952777f4ce7b
