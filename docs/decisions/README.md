@@ -12,9 +12,13 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0522](0522-dotgithub-2520-terminal-merge-restore-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) board (verJSON/.github#2520) |
 | [0521](0521-restore-terminal-merge-behind-non-bypass-admission/README.md) | 2026-12-18 | Restore the terminal merge behind non-bypass admission |
+| [0519](0519-editor-601-keystroke-p95-confidence-band-arb/README.md) | 2026-12-19 | Archive the keystroke gate reports a p95 confidence band, reporting only (ADR 0064) board (verjson-editor#616) |
+| [0518](0518-editor-615-renovate-vite-docx-arb/README.md) | 2026-12-19 | Archive the vite ^8.4.4 and docx ^9.18.0 Renovate batch board (verjson-editor#615) |
 | [0517](0517-verjson-docs-103-adr-0027-arb/README.md) | 2026-12-19 | Archive the ADR 0027 nightly improvement loop board (verjson-docs#103) |
 | [0515](0515-ai-1014-openai-7-75-arb/README.md) | 2026-12-19 | Archive the openai 7.75 development range board (verjson-ai#1014) |
+| [0514](0514-editor-603-code-descender-before-break-arb/README.md) | 2026-12-19 | Archive the export-pdf page and column breaks are no ink obstacle board (verjson-editor#614) |
 | [0513](0513-ai-1020-concurrent-withdrawals-arb/README.md) | 2026-12-18 | Archive the concurrent graph withdrawals board (verjson-ai#1020) |
 | [0512](0512-editor-604-pdf-code-hangs-note-refs-arb/README.md) | 2026-12-17 | Archive the verjson-editor PDF code-run hangs and note references board (verjson-editor#604) |
 | [0511](0511-ai-1018-pdf-actualtext-adr-0180-arb/README.md) | 2026-12-18 | Archive the ADR 0180 PDF ActualText decision board (verjson-ai#1018) |
