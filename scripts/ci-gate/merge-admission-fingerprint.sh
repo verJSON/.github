@@ -118,11 +118,18 @@ done <"$work/logins"
 # unrelated push to main leaves these unchanged.
 : >"$work/archives"
 archive_main=""
-jq -r '.reviews[] | (.body // "") | gsub("^\\s+|\\s+$"; "")
+jq -r --arg head "$head_sha" --slurpfile perms "$work/permissions" '
+    # Only what the citation can read: exact-head COMMENTED reviews by a current admin or
+    # maintain user, so unprivileged reviews cannot inflate these reads.
+    .reviews[]
+    | select(.commit_id == $head and .state == "COMMENTED" and .user.type? == "User")
+    | select(.user.login as $l | $perms | any(.login == $l and (.role_name == "admin" or .role_name == "maintain")))
+    | (.body // "") | gsub("^\\s+|\\s+$"; "")
     | capture("^<!-- arb-consensus:v1 run:[^ ]+ slate:[0-9a-f]{64} archive:(?<repo>[A-Za-z0-9._-]+/[A-Za-z0-9._-]+)@[0-9a-f]{40}:(?<path>[A-Za-z0-9._/-]+) -->$")?
     | select((.repo | ascii_downcase) == "verjson/.github")
     | select(.path | test("^docs/decisions/[A-Za-z0-9._-]+/arb-record\\.md$")) | .path' "$work/reviews" | sort -u >"$work/archive_paths" \
   || unreadable "the cited archives"
+[ "$(wc -l <"$work/archive_paths")" -le 20 ] || unreadable "more cited archives than the citation's lookup cap"
 while IFS= read -r archive_path; do
   # Only the shape the citation accepts is read; the citation refuses any other path
   # without reading main, so it is no input (and a stray review cannot disable this).

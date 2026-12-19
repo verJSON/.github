@@ -382,6 +382,18 @@ slate_case "a refusing subject decision fails Gate R" 6 "a slate subject records
   '.subjects = [{"decision": "ineligible"}]'
 slate_case "delivery readiness fields do not gate the merge" 0 "" \
   '.delivery_conditions_clear = false | .custody = "NOT_READY" | .subjects = [{"decision": "conditionally_eligible"}]'
+# One account posting more citation-shaped reviews than the lookup cap costs one lookup,
+# so it cannot hide a valid citation either.
+reset_env
+ARCHIVE_B64="$(printf '%s' "$ARCHIVE_TEXT" | base64 -w0)"; export ARCHIVE_B64
+spam=""
+for i in $(seq 82 106); do spam="$spam,$(review "$i" COMMENTED "$HEAD_SHA" passer-by User "$CITATION")"; done
+REVIEWS_FIXTURE="[$citation${spam},$(review 200 COMMENTED "$HEAD_SHA" independent-reviewer User "$MARKER")]"
+export REVIEWS_FIXTURE
+run
+if [ "$RC" -eq 0 ]; then pass "one account's citation-shaped spam does not exhaust the lookup cap"
+else fail "one account's citation-shaped spam does not exhaust the lookup cap (rc=$RC, output: $OUT)"; fi
+
 # More than the lookup cap of non-citation COMMENTED reviews between a valid citation and
 # the receipt do not push the citation out of reach: only citation-shaped rows count.
 reset_env

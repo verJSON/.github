@@ -401,6 +401,13 @@ run "$REPO" "$HEAD_SHA" "$PR"
 if [ "$RC" -eq 0 ] && [[ "$OUT" =~ ^[0123456789abcdef]{64}$ ]] && ! grep -q 'contents/docs/decisions/0600-x/sub' "$CALLS"; then
   pass "a cited path outside the admitted shape is no input and does not disable the fingerprint"
 else fail "a cited path outside the admitted shape (rc=$RC, output: $OUT, stderr: $ERR)"; fi
+cite_seed
+fixture "repos/$REPO/pulls/$PR/reviews?per_page=100" "$(jq -nc --arg h "$HEAD_SHA" --arg b "<!-- arb-consensus:v1 run:arb-x slate:$(printf 'a%.0s' {1..64}) archive:verJSON/.github@$(printf 'c%.0s' {1..40}):docs/decisions/0602-z-arb/arb-record.md -->" '[{id:5000,state:"COMMENTED",commit_id:$h,body:$b,user:{login:"mallory",type:"User"}},{id:5001,state:"COMMENTED",commit_id:$h,body:"receipt",user:{login:"bob",type:"User"}}]')"
+fixture "repos/$REPO/collaborators/mallory/permission" '{"permission":"read","role_name":"read"}'
+run "$REPO" "$HEAD_SHA" "$PR"
+if [ "$RC" -eq 0 ] && ! grep -q 'contents/docs/decisions/0602-z-arb' "$CALLS"; then
+  pass "an unprivileged citation-shaped review costs no archive read"
+else fail "an unprivileged citation-shaped review costs no archive read (rc=$RC, stderr: $ERR)"; fi
 cite_seed '{"sha":"1111111111111111111111111111111111111111","path":"docs/decisions/0601-y-arb/arb-record.md","type":"file"}'
 run "$REPO" "$HEAD_SHA" "$PR"
 cite_seed '{"sha":"1111111111111111111111111111111111111111","path":"docs/decisions/0600-x-arb/arb-record.md","type":"file"}'

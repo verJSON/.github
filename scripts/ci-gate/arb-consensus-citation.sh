@@ -174,18 +174,26 @@ select_preceding_citation() {
   # whose body is not the canonical citation marker so an intervening note cannot
   # hide a lower-id valid citation (#2184 / Bugbot).
   local reviews_json="$1" rid rlogin role attempts=0 body
+  local -A seen_role=()
   while IFS=$'\t' read -r rid rlogin body; do
     [ -n "$rid" ] || continue
     # Only citation-shaped rows cost a permission lookup, so only they count toward the
     # cap: a flood of other COMMENTED reviews cannot push a valid citation out of reach.
     [[ "$body" =~ $citation_re ]] || continue
-    attempts=$((attempts + 1))
-    [ "$attempts" -le "$MAX_CANDIDATE_LOOKUPS" ] || return 1
-    role="$(gh api "repos/$TARGET_REPO/collaborators/$rlogin/permission" \
-      --jq '.role_name // ""')" || {
-      echo "::error::could not read the repository permission of $rlogin on $TARGET_REPO" >&2
-      return 3
-    }
+    # Each author costs one lookup however many rows they post, so the cap counts distinct
+    # authors: one account cannot exhaust it to hide a valid citation.
+    if [ -n "${seen_role[$rlogin]+x}" ]; then
+      role="${seen_role[$rlogin]}"
+    else
+      attempts=$((attempts + 1))
+      [ "$attempts" -le "$MAX_CANDIDATE_LOOKUPS" ] || return 1
+      role="$(gh api "repos/$TARGET_REPO/collaborators/$rlogin/permission" \
+        --jq '.role_name // ""')" || {
+        echo "::error::could not read the repository permission of $rlogin on $TARGET_REPO" >&2
+        return 3
+      }
+      seen_role[$rlogin]="$role"
+    fi
     case "$role" in
       admin|maintain)
         printf '%s\t%s\t%s\n' "$rid" "$rlogin" "$body"
