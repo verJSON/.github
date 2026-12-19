@@ -14,6 +14,7 @@ Reverse-chronological index of org-level decisions.
 |---|------|----------|
 | [0525](0525-dotgithub-2520-terminal-merge-restore-delta-2-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) second delta board (verJSON/.github#2520) |
 | [0524](0524-dotgithub-2520-terminal-merge-restore-delta-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) delta board (verJSON/.github#2520) |
+| [0523](0523-editor-605-export-pdf-runs-that-draw-nothing-arb/README.md) | 2026-12-19 | Archive the export-pdf runs that draw nothing pass bounds and overlap checks board (verjson-editor#618) |
 | [0522](0522-dotgithub-2520-terminal-merge-restore-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) board (verJSON/.github#2520) |
 | [0521](0521-restore-terminal-merge-behind-non-bypass-admission/README.md) | 2026-12-18 | Restore the terminal merge behind non-bypass admission |
 | [0520](0520-editor-598-table-edits-take-the-full-path-arb/README.md) | 2026-12-19 | Archive the a table edit earns no single-paragraph analysis board (verjson-editor#617) |
