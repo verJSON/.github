@@ -83,7 +83,8 @@ case "$*" in
   *"contents/.github/workflows/actions-ci.yml?ref=$EXPECTED_HEAD_SHA"*) printf '%s\n' "$WORKFLOW_BLOB_HEAD" ;;
   *"contents/.github/workflows/actions-ci.yml?ref=main"*) printf '%s\n' "$WORKFLOW_BLOB_TRUSTED" ;;
   # The citation verifier requires the archive commit to be reachable from main (#2283).
-  *"repos/verJSON/.github/compare/"*"...main --jq .status"*) printf '%s\n' "${ARCHIVE_REACH:-ahead}" ;;
+  *"repos/verJSON/.github/git/ref/heads/main --jq .object.sha"*) printf '%s\n' 4444444444444444444444444444444444444444 ;;
+  *"repos/verJSON/.github/compare/"*"...4444444444444444444444444444444444444444 --jq .status"*) printf '%s\n' "${ARCHIVE_REACH:-ahead}" ;;
   *"repos/"*"/contents/"*)
     # ARB chair/ledger archive for Gate R citation verification (#2184).
     # Like GitHub, the file answers with its own type and path.

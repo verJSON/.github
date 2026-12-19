@@ -27,6 +27,12 @@ for kind in pull_request merge_queue required_signatures required_deployments co
   export RULES="[{\"type\":\"required_status_checks\"},{\"type\":\"$kind\"}]"
   run; expect "a $kind rule refuses the bypassing merge" 1 "rule kinds the merge admission assertion does not evaluate ($kind)"
 done
+export RULES='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true}}]'
+run; expect "a strict required-status-checks rule refuses the bypassing merge" 1 "(required_status_checks (strict))"
+export RULES='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":false}}]'
+run; expect "a non-strict required-status-checks rule is admitted" 0 ""
+export RULES='[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":"yes"}}]'
+run; expect "a non-boolean strict policy is unanswered" 3 "malformed"
 export RULES='[{"type":7}]'
 run; expect "a non-string rule kind refuses" 1 "(malformed)"
 export RULES='{"message":"x"}'

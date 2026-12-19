@@ -42,7 +42,8 @@ args="$*"
 case "$args" in
   *"pr view "*"--json headRefOid,baseRefName"*) printf '%s\n' "$PR_JSON_FIXTURE" ;;
   # The citation verifier requires the archive commit to be reachable from main (#2283).
-  *"/compare/"*"...main"*) printf '%s\n' ahead ;;
+  *"/git/ref/heads/main"*) printf '%s\n' 4444444444444444444444444444444444444444 ;;
+  *"/compare/"*"...4444444444444444444444444444444444444444"*) printf '%s\n' ahead ;;
   *"/rules/branches/"*) printf '%s\n' "$RULES_FIXTURE" ;;
   *"/rulesets/"*)
     [ "${FAIL_RULESET:-0}" -eq 0 ] || { echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; }

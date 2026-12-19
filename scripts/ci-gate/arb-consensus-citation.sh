@@ -368,11 +368,18 @@ case "$archived_status" in
 esac
 
 # The archive must be on main, not only on a branch (#2283): a self-consistent record
-# pushed to any branch would otherwise satisfy this check. compare/<archive>...main is
-# "ahead" or "identical" exactly when the archive commit is an ancestor of main.
+# pushed to any branch would otherwise satisfy this check. Resolve the branch tip first,
+# so a tag named main cannot stand in for it; compare/<archive>...<tip> is "ahead" or
+# "identical" exactly when the archive commit is an ancestor of that tip.
 [[ "$archive_sha" =~ ^[0-9a-f]{40}$ ]] \
   || { echo "::error::arb-consensus archive commit $archive_sha is not a 40-hex object name"; exit 1; }
-reach="$(gh api "repos/$archive_repo/compare/$archive_sha...main" --jq '.status')" || {
+main_sha="$(gh api "repos/$archive_repo/git/ref/heads/main" --jq '.object.sha')" || {
+  echo "::error::could not read the main branch of $archive_repo"
+  exit 3
+}
+[[ "$main_sha" =~ ^[0-9a-f]{40}$ ]] \
+  || { echo "::error::the main branch of $archive_repo did not resolve to a 40-hex commit"; exit 3; }
+reach="$(gh api "repos/$archive_repo/compare/$archive_sha...$main_sha" --jq '.status')" || {
   echo "::error::could not compare arb-consensus archive $archive_sha with $archive_repo main"
   exit 3
 }

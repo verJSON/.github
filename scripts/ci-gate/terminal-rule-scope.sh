@@ -23,9 +23,18 @@ branch_path="$(jq -rn --arg branch "$DEFAULT_BRANCH" '$branch | @uri')"
 rules="$(gh api --paginate "repos/$TARGET_REPO/rules/branches/$branch_path?per_page=100" | jq -s 'add // []')" || {
   echo "::error::could not read the effective rules of $TARGET_REPO $DEFAULT_BRANCH"; exit 3;
 }
+# A strict required_status_checks rule (branch must be up to date) is a constraint the
+# assertion does not evaluate either, so it is out of scope too; a policy that is not a
+# boolean cannot be classified.
 outside="$(jq -r --argjson admitted "$ADMITTED" '
     if type != "array" then error("malformed") else . end
-    | [.[] | .type | if type == "string" then . else "(malformed)" end
+    | [.[]
+       | if (.type | type) != "string" then "(malformed)"
+         elif .type == "required_status_checks" then
+           (.parameters.strict_required_status_checks_policy // false) as $strict
+           | if ($strict | type) != "boolean" then error("malformed")
+             elif $strict then "required_status_checks (strict)" else empty end
+         else .type end
        | select(. as $t | $admitted | index($t) | not)]
     | unique | join(", ")' <<<"$rules")" || {
   echo "::error::the effective rules of $TARGET_REPO $DEFAULT_BRANCH are malformed"; exit 3;

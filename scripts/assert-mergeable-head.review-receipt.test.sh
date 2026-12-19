@@ -61,7 +61,10 @@ case "$args" in
     fields="${args#*--json }"; fields="${fields%% *}"
     jq -c --arg fields "$fields" '($fields | split(",")) as $asked | with_entries(select(.key as $k | $asked | index($k)))' <<<"$PR_JSON_FIXTURE" ;;
   # The citation verifier requires the archive commit to be reachable from main (#2283).
-  *"/compare/"*"...main"*)
+  *"/git/ref/heads/main"*)
+    [ "${FAIL_MAIN_REF:-0}" -eq 0 ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+    printf '%s\n' "${MAIN_REF_SHA:-4444444444444444444444444444444444444444}" ;;
+  *"/compare/"*"...4444444444444444444444444444444444444444"*)
     [ "${FAIL_COMPARE:-0}" -eq 0 ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
     printf '%s\n' "${COMPARE_STATUS:-ahead}" ;;
   *"/rules/branches/"*) printf '%s\n' "$RULES_FIXTURE" ;;
@@ -161,7 +164,7 @@ reset_env() { # [target-repo]
   REPO="${1:-$DEFAULT_REPO}"
   : >"$CALLS"
   printf '0\n' >"$REVIEW_LIST_CALLS"
-  unset COMPARE_STATUS FAIL_COMPARE LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
+  unset COMPARE_STATUS FAIL_COMPARE FAIL_MAIN_REF MAIN_REF_SHA LATEST_REVIEWS_FIXTURE FAIL_REVIEW_LIST FAIL_REVIEW_LIST_AT FAIL_REVIEW_REFETCH_ID FAIL_PERMISSION_FOR FAIL_ARCHIVE FAIL_FILES CONTENTS_SERVED_PATH CONTENTS_TYPE CONTENTS_ENCODING CONTENTS_MALFORMED BAD_RECORD_PATH BAD_RECORD_B64 FAIL_TREE TREE_FIXTURE
   export REVIEWER_ROLE=maintain
   export PR_JSON_FIXTURE="{\"headRefOid\":\"$HEAD_SHA\",\"baseRefName\":\"main\",\"headRefName\":\"$HEAD_BRANCH\",\"headRepository\":{\"nameWithOwner\":\"$REPO\"},\"author\":{\"login\":\"delivery-author\"}}"
   export RULES_FIXTURE="[$status_rule,$arm_rule]"
@@ -307,6 +310,20 @@ run
 expect "an unreadable archive reachability comparison leaves Gate R unevaluated" 1 \
   "could not compare arb-consensus archive"
 unset FAIL_COMPARE
+reset_env
+FAIL_MAIN_REF=1
+export FAIL_MAIN_REF
+run
+expect "an unreadable main branch tip leaves Gate R unevaluated" 1 \
+  "could not read the main branch of $ARB_ARCHIVE_REPO"
+unset FAIL_MAIN_REF
+reset_env
+MAIN_REF_SHA=main
+export MAIN_REF_SHA
+run
+expect "a main tip that is not a 40-hex commit leaves Gate R unevaluated" 1 \
+  "did not resolve to a 40-hex commit"
+unset MAIN_REF_SHA
 
 # The archived slate must record an approving board outcome.
 reset_env
