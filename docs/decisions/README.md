@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0526](0526-ai-1023-image-provider-cost-arb/README.md) | 2026-12-20 | Archive the image provider cost on the result board (verjson-ai#1023) |
 | [0525](0525-dotgithub-2520-terminal-merge-restore-delta-2-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) second delta board (verJSON/.github#2520) |
 | [0524](0524-dotgithub-2520-terminal-merge-restore-delta-arb/README.md) | 2026-12-19 | Archive the terminal merge restore (ADR 0521) delta board (verJSON/.github#2520) |
 | [0523](0523-editor-605-export-pdf-runs-that-draw-nothing-arb/README.md) | 2026-12-19 | Archive the export-pdf runs that draw nothing pass bounds and overlap checks board (verjson-editor#618) |
