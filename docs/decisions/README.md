@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0530](0530-unrwly-502-install-script-decisions-arb/README.md) | 2026-12-20 | Archive the install-script decisions in allowScripts board (unrwly#502) |
 | [0529](0529-unrwly-501-nonprod-access-gate-arb/README.md) | 2026-12-20 | Archive the nonprod Cloudflare Access gate board (unrwly#501) |
 | [0528](0528-unrwly-500-about-image-side-float-arb/README.md) | 2026-12-20 | Archive the About photos placed left or right of text board (unrwly#500) |
 | [0527](0527-ai-1021-dense-pdf-coverage-wording-arb/README.md) | 2026-12-20 | Archive the dense PDF coverage wording board (verjson-ai#1021) |
