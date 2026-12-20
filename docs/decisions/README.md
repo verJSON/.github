@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0537](0537-unrwly-508-deps-non-major-arb/README.md) | 2026-12-20 | Archive the non-major dependency updates board (unrwly#508) |
 | [0531](0531-editor-622-fast-check-range-arb/README.md) | 2026-12-20 | Archive the fast-check ^4.11.1 Renovate range board (verjson-editor#622) |
 | [0530](0530-unrwly-502-install-script-decisions-arb/README.md) | 2026-12-20 | Archive the install-script decisions in allowScripts board (unrwly#502) |
 | [0529](0529-unrwly-501-nonprod-access-gate-arb/README.md) | 2026-12-20 | Archive the nonprod Cloudflare Access gate board (unrwly#501) |
