@@ -35,6 +35,27 @@ LEGACY_SHA256 = "7670ac66a433536a167acbc321e32185c6a0361bc0e49e0867271cb88267314
 
 
 class RequiredWorkflowIdentityTest(unittest.TestCase):
+    def restore_fixture_owners(self, roots):
+        failures = []
+        for owned_root in roots:
+            try:
+                if owned_root.exists():
+                    subprocess.run(
+                        ["sudo", "-n", "chown", "-R", f"{os.getuid()}:{os.getgid()}", str(owned_root)],
+                        check=True,
+                    )
+            # Later owned roots must still be restored after interruption.
+            except BaseException as error:
+                failures.append(error)
+        if failures:
+            raise BaseExceptionGroup("fixture ownership restoration failed", failures)
+
+    def stop_fixture_worker(self, worker, stopped):
+        stopped.set()
+        if worker.ident is not None:
+            worker.join(timeout=5)
+        self.assertFalse(worker.is_alive(), "fixture worker did not stop")
+
     def load_generator(self):
         spec = importlib.util.spec_from_file_location("gen_node_ci_protected", GENERATOR)
         self.assertIsNotNone(spec)
@@ -1341,6 +1362,7 @@ fi
             self.assertEqual(1, helper_source.count(marker))
             probe = r'''_d1_original_supervisor = ci_build_artifacts.run_supervised_bubblewrap
 def _d1_probe_supervisor(arguments, *, environment, pass_fds, host_signals, cwd=None, test_hook=None):
+    from contextlib import ExitStack
     import fcntl
     import stat
 
@@ -1388,15 +1410,22 @@ def _d1_probe_supervisor(arguments, *, environment, pass_fds, host_signals, cwd=
         "except OSError:\n pass\n"
         "else:\n raise AssertionError('inherited ArtifactSet FD is writable')\n"
     )
-    child = subprocess.Popen(
-        [sys.executable, "-c", child_check, str(descriptor)],
-        pass_fds=(descriptor,),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    child_stdout, child_stderr = child.communicate()
-    if child.returncode != 0:
+    with ExitStack() as cleanup_stack:
+        child = subprocess.Popen(
+            [sys.executable, "-c", child_check, str(descriptor)],
+            pass_fds=(descriptor,),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        # LIFO finalizers reap this handle before closing its captured pipes.
+        cleanup_stack.callback(child.stdout.close)
+        cleanup_stack.callback(child.stderr.close)
+        cleanup_stack.callback(child.wait, timeout=5)
+        cleanup_stack.callback(child.kill)
+        child_stdout, child_stderr = child.communicate()
+        child_return_code = child.returncode
+    if child_return_code != 0:
         raise AssertionError(
             f"ArtifactSet descriptor was not usable at child launch: {child_stdout}{child_stderr}"
         )
@@ -1667,6 +1696,12 @@ ci_build_artifacts.run_supervised_bubblewrap = _d1_cancel_cleanup
             tool_bin.mkdir(parents=True)
             tool_bin.parent.chmod(tool_root_mode)
             tool_bin.chmod(tool_bin_mode)
+            restore_roots = (
+                [tool_bin.parent, root / "tool-original"]
+                if root_owned_tools or tool_root_uid is not None or foreign_entry is not None
+                else []
+            )
+            cleanup_stack.callback(self.restore_fixture_owners, restore_roots)
             npm = tool_bin / "npm"
             npm.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + npm_body, encoding="utf-8")
             npm.chmod(0o755)
@@ -1759,21 +1794,6 @@ ci_build_artifacts.run_supervised_bubblewrap = _d1_cancel_cleanup
                     ],
                     check=True,
                 )
-            def restore_tool_tree_owner():
-                if root_owned_tools or tool_root_uid is not None or foreign_entry is not None:
-                    subprocess.run(
-                        [
-                            "sudo",
-                            "-n",
-                            "chown",
-                            "-R",
-                            f"{os.getuid()}:{os.getgid()}",
-                            str(tool_bin.parent),
-                        ],
-                        check=True,
-                    )
-
-            cleanup_stack.callback(restore_tool_tree_owner)
             fixture_roots = []
             if pwsh_fixture is not None:
                 fixture_usr = root / "usr"
@@ -1799,6 +1819,7 @@ ci_build_artifacts.run_supervised_bubblewrap = _d1_cancel_cleanup
                     )
                 fixture_link.symlink_to(fixture_target)
                 fixture_roots = [fixture_usr, fixture_opt, root / "untrusted"]
+                restore_roots.extend(fixture_roots)
                 for fixture_root in fixture_roots:
                     if fixture_root.exists():
                         for directory, _, _ in os.walk(fixture_root):
@@ -1911,9 +1932,12 @@ ci_build_artifacts.run_supervised_bubblewrap = _d1_cancel_cleanup
             }
             swap_thread = None
             if swap_tool_prefix:
+                swap_stopped = threading.Event()
                 def replace_tool_prefix():
                     cache_root = Path(env["CANDIDATE_CACHE_ROOT"])
                     for _ in range(10000):
+                        if swap_stopped.is_set():
+                            return
                         if cache_root.exists():
                             original = tool_bin.parent.with_name("tool-original")
                             tool_bin.parent.rename(original)
@@ -1933,15 +1957,20 @@ ci_build_artifacts.run_supervised_bubblewrap = _d1_cancel_cleanup
                             return
                         time.sleep(0.0001)
                 swap_thread = threading.Thread(target=replace_tool_prefix)
+                cleanup_stack.callback(self.stop_fixture_worker, swap_thread, swap_stopped)
                 swap_thread.start()
             mutation_thread = None
             if mutate_tool_in_place:
+                mutation_stopped = threading.Event()
                 def mutate_selected_executable():
+                    if mutation_stopped.is_set():
+                        return
                     with npm.open("a", encoding="utf-8") as stream:
                         stream.write("\nexit 91\n")
                     with tool_package.open("a", encoding="utf-8") as stream:
                         stream.write("{}\n")
                 mutation_thread = threading.Thread(target=mutate_selected_executable)
+                cleanup_stack.callback(self.stop_fixture_worker, mutation_thread, mutation_stopped)
                 mutation_thread.start()
             candidate_run = run or self.candidate_plan_step()["run"]
             if pwsh_fixture is not None:
@@ -2029,21 +2058,6 @@ ci_build_artifacts.run_supervised_bubblewrap = _d1_cancel_cleanup
                 mutation_thread.join(timeout=5)
                 self.assertFalse(mutation_thread.is_alive())
             remaining = [path.name for path in runner_temp.glob("verjson-candidate-caches-*")]
-            if root_owned_tools or tool_root_uid is not None or foreign_entry is not None:
-                for owned_tool_root in [*root.glob("tool*"), *fixture_roots]:
-                    if not owned_tool_root.exists():
-                        continue
-                    subprocess.run(
-                        [
-                            "sudo",
-                            "-n",
-                            "chown",
-                            "-R",
-                            f"{os.getuid()}:{os.getgid()}",
-                            str(owned_tool_root),
-                        ],
-                        check=True,
-                    )
             return result, remaining
 
     def test_candidate_mount_paths_reject_overlap_and_noncanonical_aliases(self):
@@ -2555,7 +2569,7 @@ PY
         self.assertEqual([], remaining)
 
     def test_terminated_candidate_script_removes_cache_and_child_process(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup_stack:
             root = Path(directory)
             runner_temp = root / "runner-temp"
             runner_temp.mkdir()
@@ -2594,6 +2608,7 @@ PY
             tool_package.chmod(0o644)
             for directory_name, _, _ in os.walk(tool_bin.parent):
                 Path(directory_name).chmod(0o755)
+            cleanup_stack.callback(self.restore_fixture_owners, [tool_bin.parent])
             subprocess.run(
                 ["sudo", "-n", "chown", "-R", "0:0", str(tool_bin.parent)], check=True
             )
@@ -2633,6 +2648,8 @@ PY
                     "COREPACK_HOME": str(root / "corepack-cache-not-present"),
                 },
             )
+            cleanup_stack.callback(process.wait, timeout=5)
+            cleanup_stack.callback(process.kill)
             for _ in range(100):
                 if (workspace / "child.pid").exists():
                     break
@@ -2640,17 +2657,6 @@ PY
             process.send_signal(signal.SIGTERM)
             return_code = process.wait(timeout=20)
             self.assertEqual([], list(runner_temp.glob("verjson-candidate-caches-*")))
-            subprocess.run(
-                [
-                    "sudo",
-                    "-n",
-                    "chown",
-                    "-R",
-                    f"{os.getuid()}:{os.getgid()}",
-                    str(tool_bin.parent),
-                ],
-                check=True,
-            )
             self.assertTrue((workspace / "child.pid").exists())
             self.assertNotEqual(0, return_code)
 
