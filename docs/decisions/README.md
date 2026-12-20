@@ -12,7 +12,15 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0542](0542-editor-624-selection-toolbar-modal-hosts-arb/README.md) | 2026-12-20 | Archive the selection toolbar reachable in modal dialogs, closed while the draft is unreachable board (verjson-editor#624) |
+| [0541](0541-verjson-agents-659-canon-conflicts-arb/README.md) | 2026-12-20 | Archive the Canon conflicts P07, P02 and P10 (partial) board (verjson-agents#659) |
+| [0540](0540-editor-601-keystroke-p95-confidence-band-arb/README.md) | 2026-12-20 | Archive the keystroke gate reports a p95 confidence band, reporting only (ADR 0064) board (verjson-editor#616) |
+| [0539](0539-editor-605-export-pdf-runs-that-draw-nothing-arb/README.md) | 2026-12-20 | Archive the export-pdf runs that draw nothing pass bounds and overlap checks board (verjson-editor#618) |
 | [0537](0537-unrwly-508-deps-non-major-arb/README.md) | 2026-12-20 | Archive the non-major dependency updates board (unrwly#508) |
+| [0536](0536-unrwly-507-archive-plan-arb/README.md) | 2026-12-20 | Archive the pre-launch plan archive board (unrwly#507) |
+| [0535](0535-unrwly-506-host-secrets-render-stderr-arb/README.md) | 2026-12-20 | Archive the host secrets render keeps its exit status without stderr board (unrwly#506) |
+| [0533](0533-unrwly-504-remove-root-clutter-arb/README.md) | 2026-12-20 | Archive the root clutter removal board (unrwly#504) |
+| [0532](0532-unrwly-503-nonprod-access-required-arb/README.md) | 2026-12-20 | Archive the nonprod requires Cloudflare Access board (unrwly#503) |
 | [0531](0531-editor-622-fast-check-range-arb/README.md) | 2026-12-20 | Archive the fast-check ^4.11.1 Renovate range board (verjson-editor#622) |
 | [0530](0530-unrwly-502-install-script-decisions-arb/README.md) | 2026-12-20 | Archive the install-script decisions in allowScripts board (unrwly#502) |
 | [0529](0529-unrwly-501-nonprod-access-gate-arb/README.md) | 2026-12-20 | Archive the nonprod Cloudflare Access gate board (unrwly#501) |
