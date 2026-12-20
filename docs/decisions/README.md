@@ -12,6 +12,7 @@ Reverse-chronological index of org-level decisions.
 <!-- prettier-ignore -->
 | # | Date | Decision |
 |---|------|----------|
+| [0543](0543-editor-625-lean-source-text-browser-tests-arb/README.md) | 2026-12-20 | Archive the source-text browser tests folded where unit tests pin them board (verjson-editor#625) |
 | [0542](0542-editor-624-selection-toolbar-modal-hosts-arb/README.md) | 2026-12-20 | Archive the selection toolbar reachable in modal dialogs, closed while the draft is unreachable board (verjson-editor#624) |
 | [0541](0541-verjson-agents-659-canon-conflicts-arb/README.md) | 2026-12-20 | Archive the Canon conflicts P07, P02 and P10 (partial) board (verjson-agents#659) |
 | [0540](0540-editor-601-keystroke-p95-confidence-band-arb/README.md) | 2026-12-20 | Archive the keystroke gate reports a p95 confidence band, reporting only (ADR 0064) board (verjson-editor#616) |
