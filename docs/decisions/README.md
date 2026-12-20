@@ -17,6 +17,7 @@ Reverse-chronological index of org-level decisions.
 | [0541](0541-verjson-agents-659-canon-conflicts-arb/README.md) | 2026-12-20 | Archive the Canon conflicts P07, P02 and P10 (partial) board (verjson-agents#659) |
 | [0540](0540-editor-601-keystroke-p95-confidence-band-arb/README.md) | 2026-12-20 | Archive the keystroke gate reports a p95 confidence band, reporting only (ADR 0064) board (verjson-editor#616) |
 | [0539](0539-editor-605-export-pdf-runs-that-draw-nothing-arb/README.md) | 2026-12-20 | Archive the export-pdf runs that draw nothing pass bounds and overlap checks board (verjson-editor#618) |
+| [0537](0537-unrwly-508-deps-non-major-arb/README.md) | 2026-12-20 | Archive the non-major dependency updates board (unrwly#508) |
 | [0536](0536-unrwly-507-archive-plan-arb/README.md) | 2026-12-20 | Archive the pre-launch plan archive board (unrwly#507) |
 | [0535](0535-unrwly-506-host-secrets-render-stderr-arb/README.md) | 2026-12-20 | Archive the host secrets render keeps its exit status without stderr board (unrwly#506) |
 | [0533](0533-unrwly-504-remove-root-clutter-arb/README.md) | 2026-12-20 | Archive the root clutter removal board (unrwly#504) |
