@@ -14,6 +14,7 @@ Reverse-chronological index of org-level decisions.
 |---|------|----------|
 | [0539](0539-editor-605-export-pdf-runs-that-draw-nothing-arb/README.md) | 2026-12-20 | Archive the export-pdf runs that draw nothing pass bounds and overlap checks board (verjson-editor#618) |
 | [0535](0535-unrwly-506-host-secrets-render-stderr-arb/README.md) | 2026-12-20 | Archive the host secrets render keeps its exit status without stderr board (unrwly#506) |
+| [0533](0533-unrwly-504-remove-root-clutter-arb/README.md) | 2026-12-20 | Archive the root clutter removal board (unrwly#504) |
 | [0532](0532-unrwly-503-nonprod-access-required-arb/README.md) | 2026-12-20 | Archive the nonprod requires Cloudflare Access board (unrwly#503) |
 | [0531](0531-editor-622-fast-check-range-arb/README.md) | 2026-12-20 | Archive the fast-check ^4.11.1 Renovate range board (verjson-editor#622) |
 | [0530](0530-unrwly-502-install-script-decisions-arb/README.md) | 2026-12-20 | Archive the install-script decisions in allowScripts board (unrwly#502) |
